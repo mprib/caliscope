@@ -203,3 +203,25 @@ def test_clustering_leaves_out_two_overlapping_tracks_that_fit_equally():
 
     assert clusters == [[0, 1], [2], [3]]
     assert rivals == {2: 3, 3: 2}
+
+
+def test_clustering_prefers_longer_track_with_more_net_matches_over_short_ghost():
+    # Three cameras (0, 1, 2) agree strongly on a subject; camera 4 has a long real track (3)
+    # with net matches +5, +7, +7 (13/21, 14/21, 14/21) and an overlapping short ghost track (4)
+    # with net matches +4, +4, +4 (5/6, 5/6, 5/6). Net-match weighting lets the long track win.
+    pairs = {
+        (0, 1): 20.0,
+        (0, 2): 20.0,
+        (1, 2): 20.0,
+        (0, 3): 5.0,
+        (1, 3): 7.0,
+        (2, 3): 7.0,
+        (0, 4): 4.0,
+        (1, 4): 4.0,
+        (2, 4): 4.0,
+    }
+
+    clusters, rivals = _cluster_tracks(_weights(5, pairs), _cannot_link(5, [(3, 4)]))
+
+    assert clusters == [[0, 1, 2, 3], [4]]
+    assert rivals == {}

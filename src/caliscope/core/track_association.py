@@ -561,9 +561,11 @@ def _link_tracks(
 ) -> _LinkResult:
     """Group unlinked tracks into objects from how often they match at single moments.
 
-    Each pair of tracks in different cameras gets a weight from its match
-    count: 1 when it matched at every moment both were seen, -1 when it never
-    did, and 0 when it has fewer than MIN_SUPPORT_MOMENTS shared moments.
+    Each pair of tracks in different cameras gets a weight equal to its net
+    matches (matches minus misses, ``2 * n_matches - n_opportunities``) when it
+    has at least MIN_SUPPORT_MOMENTS shared moments, and 0 otherwise. Weighting
+    by count rather than rate means a short fragment with a few lucky matches
+    cannot outrank a long track with many matches.
     Tracks are then clustered to make the summed weight inside clusters large,
     so a track joins an object on its agreement with all the members at once.
 
@@ -588,7 +590,7 @@ def _link_tracks(
         a, b = position[pair[0]], position[pair[1]]
         n_matches = len(matches.get(pair, ()))
         if len(moments) >= MIN_SUPPORT_MOMENTS:
-            weights[a, b] = weights[b, a] = 2.0 * n_matches / len(moments) - 1.0
+            weights[a, b] = weights[b, a] = float(2 * n_matches - len(moments))
         elif n_matches:
             too_few_moments[a, b] = too_few_moments[b, a] = True
 

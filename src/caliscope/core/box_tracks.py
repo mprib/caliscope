@@ -171,7 +171,7 @@ class BoxTracks:
                 logger.info(f"filter_to_objects: dropped object_id={oid} ({n} rows)")
         return BoxTracks(self._df[mask].copy())
 
-    def exclude_edge_boxes(self, margin_px: float) -> BoxTracks:
+    def exclude_edge_boxes(self, margin_px: float = 24.0) -> BoxTracks:
         """Remove boxes touching an inclusive source-image edge margin."""
         if not np.isfinite(margin_px) or margin_px < 0:
             raise ValueError("margin_px must be finite and non-negative")

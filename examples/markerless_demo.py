@@ -574,7 +574,7 @@ def main() -> None:
 
     print("[3/6] Calibrating camera extrinsics from the primary walking subject...", flush=True)
     t0 = time.perf_counter()
-    subject_boxes = boxes.exclude_edge_boxes(margin_px=24).primary_tracks()
+    subject_boxes = boxes.exclude_edge_boxes().primary_tracks()
     primary_points = estimate_keypoints(videos, tracker, subject_boxes, min_confidence=pose_card.confidence_threshold)
     run = calibrate_extrinsics(primary_points, unposed_cameras, constraints=None, refine_intrinsics=False)
     volume = run.capture_volume

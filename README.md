@@ -31,7 +31,7 @@ In the desktop app, calibrate lenses with a ChArUco board or chessboard, and cam
 The scripting API also accepts a chessboard for camera positions.
 The measured dimensions of your calibration target set the scale of the result.
 
-An [experimental markerless workflow](https://mprib.github.io/caliscope/markerless_calibration/) calibrates camera positions and orientations from a person moving through the scene instead of a target (lens calibration required in advance).
+A [markerless workflow](https://mprib.github.io/caliscope/markerless_calibration/) calibrates camera positions and orientations from a person moving through the scene instead of a target (lens calibration required in advance).
 See [Validation](#validation) for measured performance on a nine-camera benchmark.
 
 ## Validation

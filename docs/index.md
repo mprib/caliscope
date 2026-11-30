@@ -27,7 +27,7 @@ For surround rigs where cameras face each other, a double-sided board links oppo
 
 You can also calibrate camera positions from synchronized video of a person moving through the volume, using pose keypoints instead of a board (lens intrinsics must be calibrated first).
 The scene then supplies the world frame using estimated vertical, a known distance for scale, and the floor height.
-See the [Markerless Calibration guide](markerless_calibration.md) to run this experimental workflow from Python, or [Validation](validation.md) for benchmark results against BioCV.
+See the [Markerless Calibration guide](markerless_calibration.md) to run this workflow from Python, or [Validation](validation.md) for benchmark results against BioCV.
 
 ## Output
 

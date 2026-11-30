@@ -386,7 +386,7 @@ This workflow does not infer timing offsets or normalize video durations.
 `primary_tracks` keeps the track whose boxes cover the most image area in each camera, counting each pixel once, and gives its boxes `object_id` 0.
 It assumes the largest track in every camera shows the same person and does not check that across cameras.
 Filtering returns a new container, leaving the original available for inspection.
-`exclude_edge_boxes` takes a margin in original image pixels, with boxes touching that margin excluded.
+`exclude_edge_boxes` drops boxes touching a border margin in original image pixels (default `24`) to keep border-clipped detections out of calibration.
 The keypoint pass uses the saved frame correspondence and rotations; it does not independently resynchronize the videos.
 The supplied detector and pose tracker are shared across camera workers and must support concurrent inference; each camera has its own box-association state.
 

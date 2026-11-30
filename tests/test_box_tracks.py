@@ -70,6 +70,11 @@ def test_filters_copy_rows_and_edge_exclusions_are_inclusive():
     retained = BoxTracks(edge_rows).exclude_edge_boxes(10.0)
     assert retained.df["frame_index"].tolist() == [1]
 
+    default_rows = pd.DataFrame(_rows()[:2])
+    default_rows.loc[0, ["box_x1", "box_y1", "box_x2", "box_y2"]] = [24.0, 25.0, 75.0, 55.0]
+    default_rows.loc[1, ["box_x1", "box_y1", "box_x2", "box_y2"]] = [25.0, 25.0, 75.0, 55.0]
+    assert BoxTracks(default_rows).exclude_edge_boxes().df["frame_index"].tolist() == [1]
+
 
 def test_csv_round_trip_and_empty_header_only_table(tmp_path):
     path = tmp_path / "box_tracks.csv"

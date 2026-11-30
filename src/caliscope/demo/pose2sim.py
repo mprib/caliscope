@@ -1,7 +1,7 @@
-"""One-command markerless calibration demo on Pose2Sim's open 4-camera clip.
+"""One-command pose-based calibration demo on Pose2Sim's open 4-camera clip.
 
 Downloads Pose2Sim's Demo_SinglePerson videos (~4.3 MB) and supplied camera
-intrinsics, then runs Caliscope's markerless pipeline end to end so you can
+intrinsics, then runs Caliscope's pose-based pipeline end to end so you can
 confirm your setup, see per-stage timing on your hardware, and inspect the
 solved rig and 3D skeletons in a synced browser viewer:
 
@@ -395,7 +395,7 @@ def build_playback_json(
 
     return {
         "schema_version": 1,
-        "title": "Pose2Sim Demo_SinglePerson (markerless calibration)",
+        "title": "Pose2Sim Demo_SinglePerson (pose-based calibration)",
         "sampling_rate_hz": effective_hz,
         "times_s": times_s,
         "source_frames": source_frames,
@@ -403,7 +403,7 @@ def build_playback_json(
         "rigs": [
             serialize_rig(
                 "caliscope",
-                "Caliscope (markerless)",
+                "Caliscope (pose-based)",
                 "#89dceb",
                 estimated_cameras,
                 visible=True,
@@ -550,7 +550,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if importlib.util.find_spec("onnxruntime") is None:
         print(
-            "The markerless demo requires pose tracking dependencies.\n"
+            "The pose-based demo requires pose tracking dependencies.\n"
             'Install with: pip install "caliscope[tracking]" (or "caliscope[tracking-gpu]")',
             file=sys.stderr,
         )

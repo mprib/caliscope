@@ -1,16 +1,16 @@
-# Markerless Calibration
+# Pose-Based Calibration
 
-Markerless calibration is a scripting alternative to [target-based calibration](calibration_targets.md).
+Pose-based calibration is a scripting alternative to [board-based calibration](calibration_targets.md).
 The standard workflow uses a board or marker with identifiable corners and known dimensions.
 Here, a pose tracker identifies matching body keypoints across synchronized camera views to estimate each camera's relative position and orientation.
 
-Without a target of known size, the result needs a separate scale measurement and coordinate frame.
+Without a calibration board of known size, the result needs a separate scale measurement and coordinate frame.
 The example below scales the rig to the subject's height using summed body-segment lengths, estimates vertical from each camera's video with [GeoCalib](https://github.com/cvg/GeoCalib) (bundled as ONNX, requiring nothing beyond the `[tracking]` extra), and sets the floor at the lowest reconstructed 3D point.
 If you have a measured distance between two cameras instead of the subject's height, you can pass `CameraDistance` to `volume.scaled(...)`.
 The example then centers the origin between the cameras.
 
 !!! note "Validation"
-    In a nine-camera BioCV benchmark from one straight-line walk, markerless calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
+    In a nine-camera BioCV benchmark from one straight-line walk, pose-based calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
     See [Validation](validation.md) for the full benchmark setup and results.
 
 ## Try the runnable demo
@@ -28,7 +28,7 @@ uvx --from "caliscope[tracking]" caliscope demo
 ```
 
 The command downloads Pose2Sim's four-camera `Demo_SinglePerson` recording, its Qualisys reference calibration, and the required ONNX models on first run.
-It then runs the markerless calibration pipeline, prints the accuracy report, and opens a synced 3D and video viewer in your browser (Three.js loads from a CDN).
+It then runs the pose-based calibration pipeline, prints the accuracy report, and opens a synced 3D and video viewer in your browser (Three.js loads from a CDN).
 Pass `--no-serve` to export the playback bundle and exit without starting the local server.
 
 ## Install

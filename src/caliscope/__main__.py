@@ -21,7 +21,7 @@ def _build_parser():
     parser = argparse.ArgumentParser(
         prog="caliscope",
         description="Multicamera calibration for 3D motion capture.",
-        epilog="Subcommands:\n  caliscope demo [options]   Run the markerless Pose2Sim demo in a browser viewer.",
+        epilog="Subcommands:\n  caliscope demo [options]   Run the pose-based Pose2Sim demo in a browser viewer.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--workspace", type=str, help="Path to workspace directory to open on launch")

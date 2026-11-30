@@ -19,9 +19,9 @@ Run it from the desktop app, which visualizes each stage of processing, or from 
 
 | Feature | What you can do |
 |---------|-----------------|
-| Partial camera overlap | Calibrate without every camera seeing the target at once. Each camera can link to the rest by chaining together links formed from common views. |
+| Partial camera overlap | Calibrate without every camera seeing the target at once. Cameras connect through overlapping pairwise views. |
 | Double-sided targets | Use both faces of a calibration target for cameras facing each other. See the [target guide](https://mprib.github.io/caliscope/calibration_targets/) for how to build and configure one. |
-| Measured marker distances | Add measured distances between ArUco markers for the optimizer to fit to. |
+| Measured marker distances | Include measured distances between ArUco markers as scale constraints. |
 | Calibration review | Inspect overlapping calibration board views, reprojection error, and scale accuracy of the calibration target. |
 | Align to calibration board origin | Set the world origin and axes from the board's position in a chosen video frame. |
 | Align to vertical from video | Estimate which way is up from each camera's video. Scripting API only. |
@@ -31,7 +31,34 @@ In the desktop app, calibrate lenses with a ChArUco board or chessboard, and cam
 The scripting API also accepts a chessboard for camera positions.
 The measured dimensions of your calibration target set the scale of the result.
 
-An [experimental markerless workflow](https://mprib.github.io/caliscope/markerless_calibration/) calibrates camera positions from a person moving through the scene instead of a target (lens calibration required in advance).
+An [experimental markerless workflow](https://mprib.github.io/caliscope/markerless_calibration/) calibrates camera positions and orientations from a person moving through the scene instead of a target (lens calibration required in advance).
+See [Validation](#validation) for measured performance on a nine-camera benchmark.
+
+## Validation
+
+Caliscope v0.12.0 was compared with the Qualisys-aligned reference calibration supplied with the [BioCV Motion Capture Dataset](https://doi.org/10.15125/BATH-01258) (Evans et al., 2024) across nine cameras, 13 participants, and 116 held-out trials (walking, running, jumping, and hopping).
+All three camera rigs shared BioCV's fixed lens intrinsics and RTMPose-m (Halpe26) 2D keypoints to isolate extrinsic calibration.
+
+| Difference from BioCV (median across 13 participants) | Board | Markerless (one walk) |
+|---|---:|---:|
+| **Camera geometry** | | |
+|  Camera centre | 0.76 mm | 29.1 mm |
+|  Camera orientation | 0.007° | 0.25° |
+| **3D reconstructed motion (RMS)** | | |
+|  Joint trajectory, left/right* | 0.2 mm | 1.5 mm |
+|  Joint trajectory, forward/backward* | 0.7 mm | 14.3 mm |
+|  Joint trajectory, vertical | 0.2 mm | 2.1 mm |
+|  Joint angle | 0.09° | 0.18° |
+
+*\*Fixed room axes defined by the straight-line walk used for markerless calibration (forward/backward along the walkway, left/right across it).*
+
+Board calibration agreed with the reference to a median camera-centre difference of 0.76 mm and joint angle difference of 0.09°.
+Markerless calibration from a single straight-line walk preserved joint angles and left/right and vertical positions, but shifted positions along the walkway depending on location.
+A potential reason is that a single straight walk concentrates keypoints in a narrow corridor along one axis.
+Broader movement patterns may produce different results.
+
+Without a calibration board, averaging GeoCalib vertical estimates across nine cameras reached 0.27° mean error (compared with 1.23° per camera).
+See the [validation summary](https://mprib.github.io/caliscope/validation/) for figures, protocol details, and board-free scaling and floor-height benchmarks.
 
 ## Install
 
@@ -62,7 +89,7 @@ volume.save("capture_volume_level")
 ```
 
 Vertical estimates come from a [GeoCalib](https://github.com/cvg/GeoCalib) model converted to ONNX.
-Because they work from images alone, expect them to land within a few degrees of true vertical.
+In the [nine-camera BioCV benchmark](https://mprib.github.io/caliscope/validation/#orienting-scaling-and-setting-floor-height-without-a-board), single-camera estimates averaged 1.23° from vertical and combining nine cameras brought the mean error to 0.27°.
 They need the `[tracking]` extra, and the model downloads on first use.
 The [scripting guide](https://mprib.github.io/caliscope/scripting/) covers the full workflow, including setting world scale and the floor plane without a board.
 
@@ -91,4 +118,6 @@ Inspired by [anipose](https://github.com/lambdaloop/anipose), created by Lili Ka
 
 ## License
 
-[BSD 2-Clause](https://opensource.org/license/bsd-2-clause/)
+Caliscope is licensed under [BSD 2-Clause](https://opensource.org/license/bsd-2-clause/).
+
+Optional ONNX models downloaded on first use carry their own permissive upstream licenses: [RTMPose](https://github.com/open-mmlab/mmpose/blob/main/LICENSE) (Apache-2.0), [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE) (Apache-2.0), [GeoCalib](https://github.com/cvg/GeoCalib/blob/main/LICENSE) (Apache-2.0), and [OSNet](https://github.com/KaiyangZhou/deep-person-reid/blob/master/LICENSE) (MIT).

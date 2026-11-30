@@ -259,7 +259,7 @@ Estimate the vertical direction from the extrinsic calibration videos before you
 vertical = estimate_vertical(extrinsic_videos, cameras)
 volume = volume.oriented(up=vertical.up_per_cam)   # +Z becomes vertical
 volume = volume.scaled(CameraDistance(cam_a=0, cam_b=3, meters=4.2))
-volume = volume.grounded(lowest_point_height_m=0.02)
+volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.02)
 volume = volume.centered()                          # XY origin at the camera centroid
 ```
 
@@ -312,26 +312,17 @@ Model cards do not provide a floor-height default.
 volume = volume.grounded()
 ```
 
-It may be the case that the lowest tracked point is not aligned with the floor (tracked foot points may for example float a centimeter or two above the floor).
-In this case, you can add an additional vertical shift to pad out the lowest point:
-
-For example, a pose tracker might place its lowest point 2 cm above the bottom of a shoe:
+If the chosen reference point sits above the true floor (for example, when using `mode="pooled_1st_percentile"` where tracked foot points sit about 2 cm above the ground plane), supply `lowest_point_height_m` to offset it:
 
 ```python
-volume = volume.grounded(lowest_point_height_m=0.02)
+volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.02)
 ```
 
-The above places the lowest point 2 cm above the ground plane.
+The above places the 1st-percentile keypoint height 2 cm above `z = 0`.
 
-Sometimes one bad 3D point appears far below the person.
-The default setting would use that point and place the rest of the reconstruction too high.
-Use this mode to ignore the extreme points.
-
-```python
-volume = volume.grounded(mode="pooled_1st_percentile")
-```
-
-Use this option only when you can see bad points below the real floor.
+With the default single-lowest-point mode, one noisy 3D point dipping below the real floor will lift the rest of the reconstruction above `z = 0` (and adding a positive `lowest_point_height_m` will lift it further).
+`mode="pooled_1st_percentile"` ignores extreme low outliers and had lower variability in the [BioCV validation](validation.md#orienting-scaling-and-setting-floor-height-without-a-board), though it placed the unpadded floor about 24 mm above the force plates on average (compared with 16 mm below for the single lowest point).
+Inspect the grounded reconstruction in the viewer before choosing an offset for your setup.
 
 ## Step 7: Inspect results
 

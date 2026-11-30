@@ -16,6 +16,7 @@ scripts/widget_visualization/*
 tests/debug/*
 *context.txt
 *.png
+!docs/images/*.png
 llm/*
 *.log
 *.json

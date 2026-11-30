@@ -10,8 +10,8 @@ The vertical estimate runs a [GeoCalib](https://github.com/cvg/GeoCalib) model c
 The example then centers the origin between the cameras.
 
 !!! warning "Experimental"
-    This workflow has been exercised in synthetic tests and limited real-world demonstrations.
-    Its accuracy and reliability across recording conditions have not been established.
+    In a nine-camera BioCV benchmark from one straight-line walk, markerless calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
+    See [Validation](validation.md) for the full benchmark setup and results.
 
 ## Install
 

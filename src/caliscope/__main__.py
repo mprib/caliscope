@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import faulthandler
+import getpass
 import os
 import sys
 import tempfile
 
-# Write faulthandler trace to a file that survives the segfault
-# (pipe buffers don't flush on SIGSEGV)
-_faulthandler_file = open(  # noqa: SIM115
-    os.path.join(tempfile.gettempdir(), "caliscope_faulthandler.log"), "w"
-)
-faulthandler.enable(file=_faulthandler_file, all_threads=True)
+# Write faulthandler trace to a per-user file that survives a segfault
+# (pipe buffers don't flush on SIGSEGV). Tolerate read-only or shared-dir failures.
+try:
+    _uid_tag = str(os.getuid()) if hasattr(os, "getuid") else getpass.getuser()
+    _faulthandler_file = open(  # noqa: SIM115
+        os.path.join(tempfile.gettempdir(), f"caliscope_faulthandler_{_uid_tag}.log"), "w"
+    )
+    faulthandler.enable(file=_faulthandler_file, all_threads=True)
+except OSError:
+    pass
 
 from caliscope import MODELS_DIR  # noqa: E402
 

@@ -29,6 +29,8 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PlaybackClock, edgeSegments, framePoints, overlayFrame, validatePlayback } from './playback.js';
 
+window.__caliscopeViewerLoaded = true;
+
 const el = (id) => document.getElementById(id);
 const viewport = el('viewport');
 const scene = new Scene();
@@ -225,7 +227,8 @@ function enterCameraView(source) {
     video.hidden = false;
     el('video-control').hidden = false;
     video.addEventListener('loadedmetadata', () => {
-      video.currentTime = data.times_s[Math.max(renderedFrame, 0)];
+      const offset = data.video_offset_s || 0;
+      video.currentTime = offset + data.times_s[Math.max(renderedFrame, 0)];
     }, { once: true });
   }
   setLayerOpacity(true);
@@ -489,13 +492,15 @@ function animate(now) {
   if (clock) drawFrame(clock.tick(now));
   const video = el('video-overlay');
   if (activeCamera && !video.hidden) {
+    const offset = data.video_offset_s || 0;
     video.playbackRate = clock.speed;
     if (clock.playing) {
-      if (Math.abs(video.currentTime - clock.time) > 0.05) video.currentTime = clock.time;
+      const target = offset + clock.time;
+      if (Math.abs(video.currentTime - target) > 0.05) video.currentTime = target;
       if (video.paused) video.play().catch(() => {});
     } else {
       video.pause();
-      const target = data.times_s[clock.index];
+      const target = offset + data.times_s[clock.index];
       if (Math.abs(video.currentTime - target) > 0.002) video.currentTime = target;
     }
   }

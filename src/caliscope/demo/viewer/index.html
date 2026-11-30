@@ -75,6 +75,21 @@
         <label class="loop"><input id="loop" type="checkbox" checked disabled />Loop</label>
       </footer>
     </main>
+    <script>
+      window.__caliscopeViewerLoaded = false;
+      window.setTimeout(function () {
+        if (!window.__caliscopeViewerLoaded) {
+          var err = document.getElementById('error');
+          var empty = document.getElementById('empty');
+          if (err) {
+            err.textContent =
+              'Could not load the 3D viewer (Three.js loads from cdn.jsdelivr.net). Check internet access or ad-blocker settings and reload.';
+            err.hidden = false;
+          }
+          if (empty) empty.hidden = true;
+        }
+      }, 6000);
+    </script>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

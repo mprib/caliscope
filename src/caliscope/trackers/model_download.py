@@ -56,11 +56,11 @@ def _download_to_temp(
         InterruptedError: If cancelled via cancellation_check
     """
     try:
-        response = urllib.request.urlopen(url)  # noqa: S310 — URL comes from TOML card, not user input
+        response = urllib.request.urlopen(url, timeout=30)  # noqa: S310 — URL comes from TOML card, not user input
     except urllib.error.HTTPError as e:
         # HTTPError is a subclass of URLError — must be caught first
         raise ConnectionError(f"HTTP error {e.code} when downloading {url}: {e}") from e
-    except urllib.error.URLError as e:
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise ConnectionError(f"Failed to connect to {url}: {e}") from e
 
     # Extract filename from URL
@@ -231,11 +231,17 @@ def download_and_extract_model(
         else:
             raise ValueError(f"Unknown extraction method '{card.extraction}' for model '{card.name}'")
 
-        # Move to final destination
+        # Install atomically inside target_dir so an interrupted cross-filesystem move
+        # can never leave a partial .onnx file that later passes onnx_exists.
         target_dir.mkdir(parents=True, exist_ok=True)
         final_path = target_dir / target_name
-
-        shutil.move(str(onnx_path), str(final_path))
+        part_path = target_dir / f".{target_name}.part"
+        try:
+            shutil.copy2(str(onnx_path), str(part_path))
+            part_path.replace(final_path)
+        except BaseException:
+            part_path.unlink(missing_ok=True)
+            raise
         logger.info(f"Model '{card.name}' downloaded successfully to {final_path}")
 
         return final_path

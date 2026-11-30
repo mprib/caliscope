@@ -1,9 +1,10 @@
 """One-command pose-based calibration demo on Pose2Sim's open 4-camera clip.
 
-Downloads Pose2Sim's Demo_SinglePerson videos (~4.3 MB) and supplied camera
-intrinsics, then runs Caliscope's pose-based pipeline end to end so you can
-confirm your setup, see per-stage timing on your hardware, and inspect the
-solved rig and 3D skeletons in a synced browser viewer:
+Downloads Pose2Sim's Demo_SinglePerson videos (~4.3 MB) and required ONNX
+models (~260 MB on first run, cached locally), then runs Caliscope's
+pose-based pipeline end to end so you can confirm your setup, see per-stage
+timing on your hardware, and inspect the solved rig and 3D skeletons in a
+synced browser viewer:
 
     1. Detect and track people in each camera (YOLOX + ByteTrack)
     2. Calibrate camera extrinsics from the primary walking subject (no board)
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import http.server
 import importlib.util
 import json
@@ -31,6 +33,7 @@ import socket
 import socketserver
 import sys
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 from importlib.resources import as_file, files
@@ -43,6 +46,7 @@ from platformdirs import user_cache_dir
 
 from caliscope import MODELS_DIR
 from caliscope.api import (
+    CalibrationError,
     CameraArray,
     CameraData,
     associate_tracks,
@@ -52,28 +56,78 @@ from caliscope.api import (
     extract_reidentification_embeddings,
     track_objects,
 )
+from caliscope.estimators.model_store import ensure_model
+from caliscope.estimators.vertical import GEOCALIB_FIELDS_SPEC
 from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
-from caliscope.reporting import print_extrinsic_report
+from caliscope.reporting import print_extrinsic_report, rich_download_progress
 from caliscope.trackers.model_card import ModelCard, ReidentificationCard
 from caliscope.trackers.model_download import download_and_extract_model
 from caliscope.trackers.onnx_tracker import OnnxTracker
 from caliscope.trackers.reidentification_encoder import ReidentificationEncoder
 
-POSE2SIM_RAW_BASE = "https://raw.githubusercontent.com/perfanalytics/pose2sim/main/Pose2Sim/Demo_SinglePerson"
+POSE2SIM_COMMIT = "0ffd728c1efc1ff1e485c74f6843eaa932693e65"
+POSE2SIM_RAW_BASE = (
+    f"https://raw.githubusercontent.com/perfanalytics/pose2sim/{POSE2SIM_COMMIT}/Pose2Sim/Demo_SinglePerson"
+)
+POSE2SIM_SHA256: dict[str, str] = {
+    "cam01.mp4": "cf4f2816c86bea4bfbea255333d8626ff32a3ecabdab8b0fb147cea9167fde3a",
+    "cam02.mp4": "94ff87cf978b8406e8aa36ab3c5362e72848994e87652f0dc7a33c315e8e0442",
+    "cam03.mp4": "b8b329f832f178f27ecb78d024d5026b96c6adb36c387bfe2c0af85eab8a11ca",
+    "cam04.mp4": "b5c0e7863fd70d008e7178d3c556b045b0ea5f78fcd61ca548a0b2e807e641f7",
+    "Calib.qca.txt": "fd90e4bbae3278ef1dc0cdd42a34ee06bf88286f628a02c00a29407aa39e34c5",
+}
+DEFAULT_PORT = 4173
 CAMERA_IDS = (1, 2, 3, 4)
 PERSON_COLORS = ("#89b4fa", "#f38ba8", "#a6e3a1", "#f9e2af", "#cba6f7", "#94e2d5")
 SOURCE_FPS = 60.0
 
 
-def download_file(url: str, dest: Path) -> Path:
-    """Download a file if it is not already cached on disk."""
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download_file(url: str, dest: Path, *, expected_sha256: str | None = None) -> Path:
+    """Download a file with timeout, optional SHA-256 verification, and atomic install."""
     if dest.exists() and dest.stat().st_size > 0:
-        return dest
+        if expected_sha256 is None or _sha256_file(dest) == expected_sha256:
+            return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
-    print(f"    downloading {dest.name} ...", flush=True)
-    urllib.request.urlretrieve(url, tmp)
-    tmp.replace(dest)
+    try:
+        response = urllib.request.urlopen(url, timeout=30)  # noqa: S310 — pinned GitHub URL
+    except urllib.error.HTTPError as exc:
+        raise ConnectionError(f"HTTP {exc.code} downloading {dest.name} from {url}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ConnectionError(f"Failed to download {dest.name} from {url}: {exc}") from exc
+
+    content_length = response.headers.get("Content-Length")
+    total_bytes = int(content_length) if content_length else -1
+    downloaded = 0
+    try:
+        with rich_download_progress(f"Downloading {dest.name}") as progress_cb, open(tmp, "wb") as fh:
+            while True:
+                chunk = response.read(16384)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                downloaded += len(chunk)
+                progress_cb(downloaded, total_bytes)
+        if expected_sha256 is not None:
+            actual = _sha256_file(tmp)
+            if actual != expected_sha256:
+                raise ValueError(
+                    f"Checksum mismatch for {dest.name} (expected {expected_sha256[:12]}..., got {actual[:12]}...)"
+                )
+        tmp.replace(dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    finally:
+        response.close()
     return dest
 
 
@@ -82,19 +136,26 @@ def ensure_demo_data(cache_dir: Path, demo_dir: Path | None) -> tuple[dict[int, 
     if demo_dir is not None:
         videos = {c: demo_dir / "videos" / f"cam0{c}.mp4" for c in CAMERA_IDS}
         qca = demo_dir / "calibration" / "Calib.qca.txt"
-        missing = [p for p in (*videos.values(), qca) if not p.exists()]
+        missing = [str(p) for p in (*videos.values(), qca) if not p.exists()]
         if missing:
-            raise FileNotFoundError(f"Missing files in --demo-dir: {missing}")
+            raise FileNotFoundError(
+                "Missing expected Pose2Sim Demo_SinglePerson files in --demo-dir:\n  " + "\n  ".join(missing)
+            )
         return videos, qca
 
     data_root = cache_dir / "Demo_SinglePerson"
     videos = {
-        c: download_file(f"{POSE2SIM_RAW_BASE}/videos/cam0{c}.mp4", data_root / "videos" / f"cam0{c}.mp4")
+        c: download_file(
+            f"{POSE2SIM_RAW_BASE}/videos/cam0{c}.mp4",
+            data_root / "videos" / f"cam0{c}.mp4",
+            expected_sha256=POSE2SIM_SHA256[f"cam0{c}.mp4"],
+        )
         for c in CAMERA_IDS
     }
     qca = download_file(
         f"{POSE2SIM_RAW_BASE}/calibration/Calib.qca.txt",
         data_root / "calibration" / "Calib.qca.txt",
+        expected_sha256=POSE2SIM_SHA256["Calib.qca.txt"],
     )
     return videos, qca
 
@@ -106,11 +167,17 @@ def copy_viewer_assets(dest_dir: Path) -> None:
         shutil.copytree(viewer_path, dest_dir)
 
 
-def _check_port_available(port: int) -> None:
-    """Raise OSError early if loopback port is already in use."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("127.0.0.1", port))
+def _bind_viewer_server(serve_dir: Path, requested_port: int | None) -> tuple[ThreadingHTTPServer, int]:
+    """Bind the loopback viewer server, falling back to a free port when none was specified."""
+    handler = functools.partial(RangeHTTPRequestHandler, directory=str(serve_dir))
+    if requested_port is not None:
+        server = ThreadingHTTPServer(("127.0.0.1", requested_port), handler)
+        return server, int(server.server_address[1])
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", DEFAULT_PORT), handler)
+    except OSError:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    return server, int(server.server_address[1])
 
 
 def load_qca(path: Path, *, include_extrinsics: bool) -> CameraArray:
@@ -299,10 +366,14 @@ def build_playback_json(
 ) -> dict[str, Any]:
     """Build the single-recording playback JSON consumed by examples/viewer."""
     sync_indices = sorted(int(s) for s in world_points_df["sync_index"].unique())
+    if not sync_indices:
+        raise CalibrationError("No 3D keypoints were triangulated; cannot build playback bundle.")
     idx_to_pos = {s: i for i, s in enumerate(sync_indices)}
     n_frames = len(sync_indices)
     effective_hz = SOURCE_FPS / frame_step
-    times_s = [round((s - sync_indices[0]) / SOURCE_FPS, 6) for s in sync_indices]
+    first_sync = sync_indices[0]
+    times_s = [round((s - first_sync) / SOURCE_FPS, 6) for s in sync_indices]
+    video_offset_s = round(first_sync / SOURCE_FPS, 6)
     source_frames = [s + 1 for s in sync_indices]
 
     id_to_name = {pid: name for name, pid in pose_card.point_name_to_id.items()}
@@ -331,7 +402,7 @@ def build_playback_json(
             if all(np.isfinite(xyz)):
                 positions[frame_pos][col] = [round(v, 4) for v in xyz]
         color = PERSON_COLORS[obj_id % len(PERSON_COLORS)]
-        label = f"Person {obj_id} (calibration subject)" if obj_id == 0 else f"Person {obj_id}"
+        label = f"Person {obj_id}"
         layers.append(
             {
                 "id": f"person_{obj_id}",
@@ -398,6 +469,7 @@ def build_playback_json(
         "title": "Pose2Sim Demo_SinglePerson (pose-based calibration)",
         "sampling_rate_hz": effective_hz,
         "times_s": times_s,
+        "video_offset_s": video_offset_s,
         "source_frames": source_frames,
         "layers": layers,
         "rigs": [
@@ -471,18 +543,25 @@ class RangeHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         self._range_remaining = length
         return f
 
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def copyfile(self, source: Any, outputfile: Any) -> None:
         remaining = getattr(self, "_range_remaining", None)
-        if remaining is None:
-            super().copyfile(source, outputfile)
+        try:
+            if remaining is None:
+                super().copyfile(source, outputfile)
+                return
+            self._range_remaining = None
+            while remaining > 0:
+                chunk = source.read(min(65536, remaining))
+                if not chunk:
+                    break
+                outputfile.write(chunk)
+                remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
             return
-        self._range_remaining = None
-        while remaining > 0:
-            chunk = source.read(min(65536, remaining))
-            if not chunk:
-                break
-            outputfile.write(chunk)
-            remaining -= len(chunk)
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -490,12 +569,25 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
-def serve_viewer(serve_dir: Path, port: int, open_browser: bool) -> None:
+def serve_viewer(
+    serve_dir: Path,
+    requested_port: int | None,
+    open_browser: bool,
+    *,
+    cache_dir: Path | None = None,
+) -> None:
     """Serve the built viewer bundle, playback.json, and videos on loopback."""
-    handler = functools.partial(RangeHTTPRequestHandler, directory=str(serve_dir))
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server, port = _bind_viewer_server(serve_dir, requested_port)
     url = f"http://127.0.0.1:{port}/"
     print(f"\nViewer running at {url}  (press Ctrl-C to stop)", flush=True)
+    if not open_browser:
+        print(f"  If running over SSH, forward with: ssh -L {port}:127.0.0.1:{port} <host>", flush=True)
+    if cache_dir is not None:
+        reopen = "caliscope demo --serve-only"
+        default_cache = Path(user_cache_dir("caliscope")) / "pose2sim_demo"
+        if cache_dir != default_cache:
+            reopen += f" --cache-dir {cache_dir}"
+        print(f"  Reopen later without reprocessing: {reopen}", flush=True)
     if open_browser:
         webbrowser.open(url)
     try:
@@ -507,7 +599,11 @@ def serve_viewer(serve_dir: Path, port: int, open_browser: bool) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="caliscope demo", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="caliscope demo",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--cache-dir",
         type=Path,
@@ -521,14 +617,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional local path to Pose2Sim/Demo_SinglePerson (skips downloading videos)",
     )
     parser.add_argument("--frame-step", type=int, default=2, help="Process every Nth frame (default: 2)")
-    parser.add_argument("--stature", type=float, default=1.70, help="Nominal subject stature in meters (default: 1.70)")
+    parser.add_argument("--stature", type=float, default=1.70, help="Assumed subject stature in meters (default: 1.70)")
     parser.add_argument(
         "--vertical-frames",
         type=int,
         default=2,
         help="Frames per camera for GeoCalib vertical estimation (default: 2)",
     )
-    parser.add_argument("--port", type=int, default=4173, help="Localhost port for the viewer (default: 4173)")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help=f"Localhost port for the viewer (default: {DEFAULT_PORT}, falling back to a free port)",
+    )
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the browser")
     parser.add_argument("--no-serve", action="store_true", help="Export playback.json and exit without starting server")
     parser.add_argument(
@@ -539,13 +640,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
+def _check_port_available(port: int) -> None:
+    """Raise OSError early if an explicitly requested loopback port is already in use."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
+
+
+def _validate_args(args: argparse.Namespace) -> None:
+    if args.frame_step < 1:
+        raise ValueError(f"--frame-step must be >= 1, got {args.frame_step}")
+    if not np.isfinite(args.stature) or args.stature <= 0:
+        raise ValueError(f"--stature must be positive, got {args.stature}")
+    if args.vertical_frames < 1:
+        raise ValueError(f"--vertical-frames must be >= 1, got {args.vertical_frames}")
+    if args.port is not None and not (1 <= args.port <= 65535):
+        raise ValueError(f"--port must be in 1..65535, got {args.port}")
+
+
+def _run_demo(args: argparse.Namespace) -> None:
+    _validate_args(args)
     serve_dir = args.cache_dir / "serve"
+
     if args.serve_only:
         if not (serve_dir / "playback.json").exists():
-            raise FileNotFoundError(f"No cached playback.json found at {serve_dir}; run without --serve-only first.")
-        serve_viewer(serve_dir, args.port, open_browser=not args.no_browser)
+            raise FileNotFoundError(
+                f"No cached playback.json found at {serve_dir}. Run 'caliscope demo' without --serve-only first."
+            )
+        if args.port is not None:
+            _check_port_available(args.port)
+        serve_viewer(serve_dir, args.port, open_browser=not args.no_browser, cache_dir=args.cache_dir)
         return
 
     if importlib.util.find_spec("onnxruntime") is None:
@@ -556,31 +680,41 @@ def main(argv: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
-    if not args.no_serve:
-        try:
-            _check_port_available(args.port)
-        except OSError as exc:
-            print(
-                f"Port {args.port} is already in use ({exc}). Pass --port <other> or --no-serve.",
-                file=sys.stderr,
-            )
-            sys.exit(1)
+    if not args.no_serve and args.port is not None:
+        _check_port_available(args.port)
 
     t_total = time.perf_counter()
 
+    card_dir = Path(str(files("caliscope.trackers.model_cards")))
+    pose_card = ModelCard.from_toml(card_dir / "rtmpose_l_halpe26.toml", models_dir=MODELS_DIR)
+    reid_card = ReidentificationCard.from_toml(card_dir / "osnet_ain_x1_0_msmt17.toml", models_dir=MODELS_DIR)
+    model_sources = [c for c in (pose_card, pose_card.detector, reid_card) if c is not None]
+    missing_models = [c.name for c in model_sources if not c.onnx_exists]
+    if not GEOCALIB_FIELDS_SPEC.model_path.exists():
+        missing_models.append(GEOCALIB_FIELDS_SPEC.name)
+
     print("[1/6] Preparing Pose2Sim Demo_SinglePerson data and ONNX models...", flush=True)
+    if missing_models:
+        print(
+            f"    first-run downloads (~260 MB models + ~4.3 MB sample video); "
+            f"models cache: {MODELS_DIR}, demo cache: {args.cache_dir}",
+            flush=True,
+        )
+    else:
+        print(f"    all ONNX models cached in {MODELS_DIR}", flush=True)
+
     videos, qca_path = ensure_demo_data(args.cache_dir, args.demo_dir)
 
     ref_cameras = load_qca(qca_path, include_extrinsics=True)
     unposed_cameras = load_qca(qca_path, include_extrinsics=False)
 
-    card_dir = Path(str(files("caliscope.trackers.model_cards")))
-    pose_card = ModelCard.from_toml(card_dir / "rtmpose_l_halpe26.toml", models_dir=MODELS_DIR)
-    reid_card = ReidentificationCard.from_toml(card_dir / "osnet_ain_x1_0_msmt17.toml", models_dir=MODELS_DIR)
-    for card in (pose_card, pose_card.detector, reid_card):
-        if card is not None and not card.onnx_exists:
-            print(f"    downloading model {card.name} ...", flush=True)
-            download_and_extract_model(card, MODELS_DIR)
+    for card in model_sources:
+        if not card.onnx_exists:
+            with rich_download_progress(f"Downloading {card.name}") as dl_cb:
+                download_and_extract_model(card, MODELS_DIR, progress_callback=dl_cb)
+    if not GEOCALIB_FIELDS_SPEC.model_path.exists():
+        with rich_download_progress(f"Downloading {GEOCALIB_FIELDS_SPEC.name}") as dl_cb:
+            ensure_model(GEOCALIB_FIELDS_SPEC, progress_callback=dl_cb)
 
     tracker = OnnxTracker(pose_card)
     encoder = ReidentificationEncoder(reid_card)
@@ -601,10 +735,14 @@ def main(argv: list[str] | None = None) -> None:
     primary_points = estimate_keypoints(videos, tracker, subject_boxes, min_confidence=pose_card.confidence_threshold)
     run = calibrate_extrinsics(primary_points, unposed_cameras, constraints=None, refine_intrinsics=False)
     volume = run.capture_volume
-    print(f"    calibrated 4 cameras in {time.perf_counter() - t0:.1f}s", flush=True)
+    n_posed = len(volume.camera_array.posed_cameras)
+    n_total = len(unposed_cameras.cameras)
+    if n_posed < 2:
+        raise CalibrationError(f"Only {n_posed}/{n_total} cameras were posed; at least 2 are required.")
+    print(f"    calibrated {n_posed}/{n_total} cameras in {time.perf_counter() - t0:.1f}s", flush=True)
 
     print(
-        f"[4/6] Anchoring world frame (GeoCalib vertical, {args.stature:.2f} m stature, floor)...",
+        f"[4/6] Anchoring world frame (GeoCalib vertical, assumed {args.stature:.2f} m stature, floor)...",
         flush=True,
     )
     t0 = time.perf_counter()
@@ -623,13 +761,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     print(
         f"  Position err (rigid): mean {stats['position_rigid_mean_cm']:.1f} cm "
-        f"(max {stats['position_rigid_max_cm']:.1f} cm)"
+        f"(max {stats['position_rigid_max_cm']:.1f} cm)  [includes assumed {args.stature:.2f} m stature scale]"
     )
     print(
         f"  Position err (sim):   mean {stats['position_sim_mean_cm']:.1f} cm "
-        f"(max {stats['position_sim_max_cm']:.1f} cm)"
+        f"(max {stats['position_sim_max_cm']:.1f} cm)  [scale-invariant shape accuracy]"
     )
-    print(f"  Scale ratio (ref/est): {stats['scale_ratio']:.4f} (using nominal {args.stature:.2f} m stature)")
+    print(f"  Scale ratio (ref/est): {stats['scale_ratio']:.4f} (using assumed {args.stature:.2f} m stature)")
     print(f"  Vertical vs Qualisys: {stats['vertical_deg']:.2f} deg", flush=True)
 
     print("[5/6] Associating all people across cameras and triangulating 3D pose...", flush=True)
@@ -642,6 +780,8 @@ def main(argv: list[str] | None = None) -> None:
     linked_points = estimate_keypoints(videos, tracker, linked_boxes, min_confidence=pose_card.confidence_threshold)
     world_points = linked_points.triangulate(volume.camera_array)
     n_people = len(world_points.df["object_id"].unique())
+    if n_people == 0 or len(world_points.df) == 0:
+        raise CalibrationError("No 3D people were triangulated from the linked tracks.")
     print(
         f"    linked and triangulated {n_people} people ({len(world_points.df)} 3D points) "
         f"in {time.perf_counter() - t0:.1f}s",
@@ -649,19 +789,6 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     print("[6/6] Exporting synced playback bundle...", flush=True)
-    serve_dir = args.cache_dir / "serve"
-    if serve_dir.exists():
-        shutil.rmtree(serve_dir)
-    copy_viewer_assets(serve_dir)
-    video_serve_dir = serve_dir / "video"
-    video_serve_dir.mkdir(parents=True, exist_ok=True)
-    for cam_id, video_path in videos.items():
-        dst = video_serve_dir / f"cam0{cam_id}.mp4"
-        try:
-            os.symlink(video_path.resolve(), dst)
-        except OSError:
-            shutil.copy2(video_path, dst)
-
     reproj_rmse = float(volume.reprojection_report.overall_rmse)
     playback = build_playback_json(
         pose_card=pose_card,
@@ -674,12 +801,52 @@ def main(argv: list[str] | None = None) -> None:
         reproj_rmse_px=reproj_rmse,
         frame_step=args.frame_step,
     )
+
+    # Build into a staging directory first so a failure never destroys the previous export.
+    staging_dir = args.cache_dir / "serve.tmp"
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    copy_viewer_assets(staging_dir)
+    video_serve_dir = staging_dir / "video"
+    video_serve_dir.mkdir(parents=True, exist_ok=True)
+    for cam_id, video_path in videos.items():
+        dst = video_serve_dir / f"cam0{cam_id}.mp4"
+        try:
+            os.symlink(video_path.resolve(), dst)
+        except OSError:
+            shutil.copy2(video_path, dst)
+    (staging_dir / "playback.json").write_text(json.dumps(playback), encoding="utf-8")
+
+    backup_dir = args.cache_dir / "serve.old"
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    if serve_dir.exists():
+        serve_dir.rename(backup_dir)
+    staging_dir.rename(serve_dir)
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+
     playback_path = serve_dir / "playback.json"
-    playback_path.write_text(json.dumps(playback), encoding="utf-8")
-    print(f"    wrote {playback_path} (total pipeline time: {time.perf_counter() - t_total:.1f}s)", flush=True)
+    print(
+        f"    wrote {playback_path} ({n_posed}/{n_total} cameras, {n_people} people, "
+        f"total time: {time.perf_counter() - t_total:.1f}s)",
+        flush=True,
+    )
 
     if not args.no_serve:
-        serve_viewer(serve_dir, args.port, open_browser=not args.no_browser)
+        serve_viewer(serve_dir, args.port, open_browser=not args.no_browser, cache_dir=args.cache_dir)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    try:
+        _run_demo(args)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        sys.exit(130)
+    except (FileNotFoundError, ConnectionError, CalibrationError, ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from __future__ import annotations
 import concurrent.futures
 import math
 import os
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -22,7 +23,7 @@ from caliscope.core.box_tracks import BOX_TRACK_COLUMNS, BoxTracks
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.reidentification_embeddings import KEY_COLUMNS, ReidentificationEmbeddings
 from caliscope.recording.frame_source import FrameSource
-from caliscope.reporting import ProgressCallback
+from caliscope.progress import ProgressCallback
 from caliscope.trackers.byte_tracker import ByteTracker, LOW_SCORE_THRESHOLD
 from caliscope.trackers.helper import apply_rotation, unrotate_points
 
@@ -78,7 +79,7 @@ def track_objects(
     rotations = rotation_counts or {}
     decode_threads = max(1, (os.cpu_count() or 4) // len(video_paths))
 
-    def process_camera(cam_id: int, path: Path) -> list[dict[str, Any]]:
+    def process_camera(cam_id: int, path: Path, stop_event: threading.Event) -> list[dict[str, Any]]:
         work = _sync_work(timestamps, cam_id, selected_sync_indices)
         if progress is not None:
             progress.on_video_start(cam_id, len(work))
@@ -95,7 +96,7 @@ def track_objects(
         rows: list[dict[str, Any]] = []
         try:
             processed = 0
-            while (raw := source.next_frame()) is not None:
+            while not stop_event.is_set() and (raw := source.next_frame()) is not None:
                 rotation_count = rotations.get(cam_id, 0)
                 inference_frame = apply_rotation(raw.frame, rotation_count)
                 boxes, scores = detector.detect(inference_frame, min_score=LOW_SCORE_THRESHOLD)
@@ -169,7 +170,7 @@ def estimate_keypoints(
         return _empty_image_points()
     decode_threads = max(1, (os.cpu_count() or 4) // len(active_cameras))
 
-    def process_camera(cam_id: int, path: Path) -> list[dict[str, Any]]:
+    def process_camera(cam_id: int, path: Path, stop_event: threading.Event) -> list[dict[str, Any]]:
         camera_boxes = boxes.loc[boxes["cam_id"] == cam_id].copy()
         by_frame = _rows_by_frame(camera_boxes)
         if progress is not None:
@@ -185,7 +186,7 @@ def estimate_keypoints(
         seen_frames: set[int] = set()
         try:
             processed = 0
-            while (raw := source.next_frame()) is not None:
+            while not stop_event.is_set() and (raw := source.next_frame()) is not None:
                 seen_frames.add(raw.frame_index)
                 kept_in_frame = 0
                 for box in by_frame[raw.frame_index]:
@@ -225,7 +226,8 @@ def estimate_keypoints(
                     progress.on_frame(cam_id, processed, kept_in_frame)
         finally:
             source.close()
-        _check_frames_seen(by_frame, seen_frames, cam_id)
+        if not stop_event.is_set():
+            _check_frames_seen(by_frame, seen_frames, cam_id)
         if progress is not None:
             progress.on_video_complete(cam_id)
         return rows
@@ -262,7 +264,7 @@ def extract_reidentification_embeddings(
         return _empty_embeddings()
     decode_threads = max(1, (os.cpu_count() or 4) // len(active_cameras))
 
-    def process_camera(cam_id: int, path: Path) -> list[dict[str, Any]]:
+    def process_camera(cam_id: int, path: Path, stop_event: threading.Event) -> list[dict[str, Any]]:
         camera_boxes = boxes.loc[boxes["cam_id"] == cam_id].copy()
         by_frame = _rows_by_frame(camera_boxes)
         if progress is not None:
@@ -272,7 +274,7 @@ def extract_reidentification_embeddings(
         seen_frames: set[int] = set()
         try:
             processed = 0
-            while (raw := source.next_frame()) is not None:
+            while not stop_event.is_set() and (raw := source.next_frame()) is not None:
                 seen_frames.add(raw.frame_index)
                 inference_frames: dict[int, np.ndarray] = {}
                 crops: list[np.ndarray] = []
@@ -309,7 +311,8 @@ def extract_reidentification_embeddings(
                     progress.on_frame(cam_id, processed, len(crops))
         finally:
             source.close()
-        _check_frames_seen(by_frame, seen_frames, cam_id)
+        if not stop_event.is_set():
+            _check_frames_seen(by_frame, seen_frames, cam_id)
         if progress is not None:
             progress.on_video_complete(cam_id)
         return rows
@@ -369,12 +372,14 @@ def _sync_work(timestamps: SynchronizedTimestamps, cam_id: int, sync_indices: li
 
 def _run_per_camera(videos: Mapping[int, Path], work: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    stop_event = threading.Event()
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(videos), 8)) as executor:
-        futures = [executor.submit(work, cam_id, path) for cam_id, path in videos.items()]
+        futures = [executor.submit(work, cam_id, path, stop_event) for cam_id, path in videos.items()]
         try:
             for future in concurrent.futures.as_completed(futures):
                 rows.extend(future.result())
-        except Exception:
+        except BaseException:
+            stop_event.set()
             for future in futures:
                 future.cancel()
             raise

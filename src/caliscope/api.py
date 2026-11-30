@@ -40,7 +40,7 @@ calibration), and ``caliscope.reporting`` (terminal output).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generator
@@ -54,7 +54,7 @@ from caliscope.core.bootstrap_pose.bootstrap_extrinsics import (
 )
 from caliscope.core.calibrate_extrinsics import (
     CalibrationRun,
-    calibrate_extrinsics,
+    calibrate_extrinsics as _core_calibrate_extrinsics,
 )
 from caliscope.core.calibrate_intrinsics import (
     IntrinsicCalibrationOutput,
@@ -65,7 +65,11 @@ from caliscope.core.box_tracks import BoxTracks
 from caliscope.core.charuco import Charuco
 from caliscope.core.chessboard import Chessboard
 from caliscope.core.constraints import ConstraintSet
-from caliscope.estimators.vertical import VerticalEstimate, estimate_vertical
+from caliscope.estimators.vertical import (
+    GEOCALIB_FIELDS_SPEC,
+    VerticalEstimate,
+    estimate_vertical as _core_estimate_vertical,
+)
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.reidentification_embeddings import ReidentificationEmbeddings
 from caliscope.core.scale_cues import CameraDistance, DepthObservation, SegmentLength, Stature
@@ -78,8 +82,9 @@ from caliscope.trackers.charuco_tracker import CharucoTracker
 from caliscope.trackers.chessboard_tracker import ChessboardTracker
 
 if TYPE_CHECKING:
+    from caliscope.progress import ProgressCallback
     from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
-    from caliscope.reporting import ProgressCallback
+    from caliscope.task_manager.cancellation import CancellationToken
 
 # Sentinel meaning "create a RichProgressBar automatically for this call".
 # Users never reference this value directly -- it is a private implementation detail.
@@ -87,7 +92,12 @@ _AUTO: Any = object()
 
 
 @contextmanager
-def _auto_progress(progress: Any) -> Generator[ProgressCallback | None, None, None]:
+def _auto_progress(
+    progress: Any,
+    *,
+    label: str | None = None,
+    unit: str = "pts",
+) -> Generator[ProgressCallback | None, None, None]:
     """Resolve the progress parameter and manage the lifecycle of auto-created bars.
 
     Yields the resolved callback.  When ``_AUTO`` is passed, a ``RichProgressBar``
@@ -97,7 +107,7 @@ def _auto_progress(progress: Any) -> Generator[ProgressCallback | None, None, No
     if progress is _AUTO:
         from caliscope.reporting import RichProgressBar
 
-        bar = RichProgressBar()
+        bar = RichProgressBar(label=label, unit=unit)
         with bar:
             yield bar
     else:
@@ -175,7 +185,7 @@ def track_objects(
     """
     from caliscope.core.object_tracking import track_objects as _track_objects
 
-    with _auto_progress(progress) as resolved_progress:
+    with _auto_progress(progress, label="Detecting and tracking people", unit="boxes") as resolved_progress:
         return _track_objects(
             videos,
             detector,
@@ -204,7 +214,7 @@ def estimate_keypoints(
     """
     from caliscope.core.object_tracking import estimate_keypoints as _estimate_keypoints
 
-    with _auto_progress(progress) as resolved_progress:
+    with _auto_progress(progress, label="Estimating 2D keypoints", unit="pts") as resolved_progress:
         return _estimate_keypoints(
             videos,
             keypoint_tracker,
@@ -232,8 +242,79 @@ def extract_reidentification_embeddings(
     """
     from caliscope.core.object_tracking import extract_reidentification_embeddings as _extract
 
-    with _auto_progress(progress) as resolved_progress:
+    with _auto_progress(progress, label="Extracting re-ID embeddings", unit="crops") as resolved_progress:
         return _extract(videos, encoder, box_tracks, progress=resolved_progress)
+
+
+def calibrate_extrinsics(
+    image_points: ImagePoints,
+    camera_array: CameraArray,
+    constraints: ConstraintSet | None,
+    *,
+    refine_intrinsics: bool = True,
+    filter_percentile: float = 2.5,
+    cancellation_token: CancellationToken | None = None,
+    progress: Callable[[int, str], None] | None = _AUTO,
+) -> CalibrationRun:
+    """Run the full extrinsic calibration pipeline with automatic terminal spinner.
+
+    Pass ``progress=None`` to suppress terminal progress output.
+    """
+    if progress is _AUTO:
+        from caliscope.reporting import rich_stage_spinner
+
+        with rich_stage_spinner("Calibrating camera extrinsics") as stage_cb:
+            return _core_calibrate_extrinsics(
+                image_points,
+                camera_array,
+                constraints,
+                refine_intrinsics=refine_intrinsics,
+                filter_percentile=filter_percentile,
+                cancellation_token=cancellation_token,
+                progress=stage_cb,
+            )
+    return _core_calibrate_extrinsics(
+        image_points,
+        camera_array,
+        constraints,
+        refine_intrinsics=refine_intrinsics,
+        filter_percentile=filter_percentile,
+        cancellation_token=cancellation_token,
+        progress=progress,
+    )
+
+
+def estimate_vertical(
+    videos: Mapping[int, Path | str],
+    cameras: CameraArray,
+    *,
+    frames_per_camera: int = 12,
+    progress: Callable[[int, str], None] | None = _AUTO,
+) -> VerticalEstimate:
+    """Estimate per-camera vertical (up) vectors via GeoCalib with automatic terminal progress.
+
+    Pass ``progress=None`` to suppress terminal progress output.
+    """
+    if progress is _AUTO:
+        from caliscope.estimators.model_store import ensure_model
+        from caliscope.reporting import rich_download_progress, rich_stage_spinner
+
+        if not GEOCALIB_FIELDS_SPEC.model_path.exists():
+            with rich_download_progress(f"Downloading {GEOCALIB_FIELDS_SPEC.name}") as dl_cb:
+                ensure_model(GEOCALIB_FIELDS_SPEC, progress_callback=dl_cb)
+        with rich_stage_spinner("Estimating vertical (GeoCalib)") as stage_cb:
+            return _core_estimate_vertical(
+                videos,
+                cameras,
+                frames_per_camera=frames_per_camera,
+                progress=stage_cb,
+            )
+    return _core_estimate_vertical(
+        videos,
+        cameras,
+        frames_per_camera=frames_per_camera,
+        progress=progress,
+    )
 
 
 def extract_image_points(

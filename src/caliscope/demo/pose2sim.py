@@ -1,10 +1,3 @@
-#!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "caliscope[tracking]>=0.12.0",
-# ]
-# ///
 """One-command markerless calibration demo on Pose2Sim's open 4-camera clip.
 
 Downloads Pose2Sim's Demo_SinglePerson videos (~4.3 MB) and supplied camera
@@ -19,8 +12,8 @@ solved rig and 3D skeletons in a synced browser viewer:
     5. Triangulate 3D pose and open an interactive synced video + 3D viewer
 
 Usage:
-    uv run examples/markerless_demo.py
-    uv run https://raw.githubusercontent.com/mprib/caliscope/main/examples/markerless_demo.py
+    caliscope demo
+    uvx --from "caliscope[tracking]" caliscope demo
 """
 
 from __future__ import annotations
@@ -28,21 +21,25 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import importlib.util
 import json
 import mimetypes
 import os
 import re
 import shutil
+import socket
 import socketserver
+import sys
 import time
 import urllib.request
 import webbrowser
-from importlib.resources import files
+from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
 import numpy as np
+from platformdirs import user_cache_dir
 
 from caliscope import MODELS_DIR
 from caliscope.api import (
@@ -63,7 +60,6 @@ from caliscope.trackers.onnx_tracker import OnnxTracker
 from caliscope.trackers.reidentification_encoder import ReidentificationEncoder
 
 POSE2SIM_RAW_BASE = "https://raw.githubusercontent.com/perfanalytics/pose2sim/main/Pose2Sim/Demo_SinglePerson"
-CALISCOPE_VIEWER_RAW_BASE = "https://raw.githubusercontent.com/mprib/caliscope/main/examples/viewer"
 CAMERA_IDS = (1, 2, 3, 4)
 PERSON_COLORS = ("#89b4fa", "#f38ba8", "#a6e3a1", "#f9e2af", "#cba6f7", "#94e2d5")
 SOURCE_FPS = 60.0
@@ -103,16 +99,18 @@ def ensure_demo_data(cache_dir: Path, demo_dir: Path | None) -> tuple[dict[int, 
     return videos, qca
 
 
-def ensure_viewer_assets(cache_dir: Path) -> Path:
-    """Locate the static Three.js viewer files, downloading them if run standalone."""
-    local_dir = Path(__file__).resolve().parent / "viewer"
-    if (local_dir / "index.html").exists() and (local_dir / "main.js").exists():
-        return local_dir
+def copy_viewer_assets(dest_dir: Path) -> None:
+    """Copy packaged Three.js viewer static files into dest_dir."""
+    viewer_pkg = files("caliscope.demo").joinpath("viewer")
+    with as_file(viewer_pkg) as viewer_path:
+        shutil.copytree(viewer_path, dest_dir)
 
-    remote_dir = cache_dir / "viewer"
-    for rel in ("index.html", "main.js", "playback.js", "style.css"):
-        download_file(f"{CALISCOPE_VIEWER_RAW_BASE}/{rel}", remote_dir / rel)
-    return remote_dir
+
+def _check_port_available(port: int) -> None:
+    """Raise OSError early if loopback port is already in use."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
 
 
 def load_qca(path: Path, *, include_extrinsics: bool) -> CameraArray:
@@ -428,6 +426,14 @@ def build_playback_json(
 class RangeHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     """Static file handler with HTTP Range support so browser <video> seeking works."""
 
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".js": "application/javascript",
+        ".mjs": "application/javascript",
+        ".css": "text/css",
+        ".json": "application/json",
+        ".mp4": "video/mp4",
+    }
     _range_re = re.compile(r"bytes=(\d+)-(\d*)")
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -500,12 +506,12 @@ def serve_viewer(serve_dir: Path, port: int, open_browser: bool) -> None:
         server.server_close()
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="caliscope demo", description=__doc__)
     parser.add_argument(
         "--cache-dir",
         type=Path,
-        default=Path.home() / ".cache" / "caliscope" / "pose2sim_demo",
+        default=Path(user_cache_dir("caliscope")) / "pose2sim_demo",
         help="Directory for cached videos, viewer output, and playback.json",
     )
     parser.add_argument(
@@ -530,11 +536,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Skip processing and reopen the previously exported viewer from --cache-dir",
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     serve_dir = args.cache_dir / "serve"
     if args.serve_only:
         if not (serve_dir / "playback.json").exists():
@@ -542,11 +548,28 @@ def main() -> None:
         serve_viewer(serve_dir, args.port, open_browser=not args.no_browser)
         return
 
+    if importlib.util.find_spec("onnxruntime") is None:
+        print(
+            "The markerless demo requires pose tracking dependencies.\n"
+            'Install with: pip install "caliscope[tracking]" (or "caliscope[tracking-gpu]")',
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    if not args.no_serve:
+        try:
+            _check_port_available(args.port)
+        except OSError as exc:
+            print(
+                f"Port {args.port} is already in use ({exc}). Pass --port <other> or --no-serve.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
     t_total = time.perf_counter()
 
     print("[1/6] Preparing Pose2Sim Demo_SinglePerson data and ONNX models...", flush=True)
     videos, qca_path = ensure_demo_data(args.cache_dir, args.demo_dir)
-    viewer_dist = ensure_viewer_assets(args.cache_dir)
 
     ref_cameras = load_qca(qca_path, include_extrinsics=True)
     unposed_cameras = load_qca(qca_path, include_extrinsics=False)
@@ -629,11 +652,15 @@ def main() -> None:
     serve_dir = args.cache_dir / "serve"
     if serve_dir.exists():
         shutil.rmtree(serve_dir)
-    shutil.copytree(viewer_dist, serve_dir)
+    copy_viewer_assets(serve_dir)
     video_serve_dir = serve_dir / "video"
     video_serve_dir.mkdir(parents=True, exist_ok=True)
     for cam_id, video_path in videos.items():
-        os.symlink(video_path.resolve(), video_serve_dir / f"cam0{cam_id}.mp4")
+        dst = video_serve_dir / f"cam0{cam_id}.mp4"
+        try:
+            os.symlink(video_path.resolve(), dst)
+        except OSError:
+            shutil.copy2(video_path, dst)
 
     reproj_rmse = float(volume.reprojection_report.overall_rmse)
     playback = build_playback_json(

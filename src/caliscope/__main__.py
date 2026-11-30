@@ -15,7 +15,30 @@ faulthandler.enable(file=_faulthandler_file, all_threads=True)
 from caliscope import MODELS_DIR  # noqa: E402
 
 
+def _build_parser():
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="caliscope",
+        description="Multicamera calibration for 3D motion capture.",
+        epilog="Subcommands:\n  caliscope demo [options]   Run the markerless Pose2Sim demo in a browser viewer.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--workspace", type=str, help="Path to workspace directory to open on launch")
+    return parser
+
+
 def CLI_parser():
+    if sys.argv[1:2] == ["demo"]:
+        from caliscope.demo.pose2sim import main as run_demo
+
+        run_demo(sys.argv[2:])
+        return
+
+    if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        _build_parser().parse_args(sys.argv[1:])
+        return
+
     # Qt env vars must be set before any Qt imports
     os.environ.setdefault("QT_API", "pyside6")
 
@@ -44,11 +67,12 @@ def CLI_parser():
 
     tracker_registry.scan_onnx_models(MODELS_DIR)
 
-    import argparse
-
-    parser = argparse.ArgumentParser(prog="caliscope")
-    parser.add_argument("--workspace", type=str, help="Path to workspace directory to open on launch")
+    parser = _build_parser()
     args, remaining = parser.parse_known_args()
     sys.argv = [sys.argv[0], *remaining]
 
     launch_main(workspace=args.workspace)
+
+
+if __name__ == "__main__":
+    CLI_parser()

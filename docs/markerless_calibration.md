@@ -15,13 +15,21 @@ The example then centers the origin between the cameras.
 
 ## Try the runnable demo
 
-To run this workflow end to end on public data without preparing your own videos, run the example script from a checkout of the repository:
+To run this workflow end to end on public data without preparing your own videos, install the tracking extra and run:
 
 ```bash
-uv run examples/markerless_demo.py
+caliscope demo
 ```
 
-The script downloads Pose2Sim's four-camera `Demo_SinglePerson` recording and its Qualisys reference calibration, runs the markerless calibration pipeline, prints the accuracy report, and opens a synced 3D and video viewer in your browser.
+Or run it directly with `uvx` without a local checkout:
+
+```bash
+uvx --from "caliscope[tracking]" caliscope demo
+```
+
+The command downloads Pose2Sim's four-camera `Demo_SinglePerson` recording, its Qualisys reference calibration, and the required ONNX models on first run.
+It then runs the markerless calibration pipeline, prints the accuracy report, and opens a synced 3D and video viewer in your browser (Three.js loads from a CDN).
+Pass `--no-serve` to export the playback bundle and exit without starting the local server.
 
 ## Install
 

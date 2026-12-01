@@ -12,16 +12,15 @@ See [Custom ONNX Trackers](onnx_trackers.md) for setup.
 
 1. Navigate to the **Reconstruct** tab
 2. Select the recording you want to process from the list
-   - Recordings are detected automatically from subfolders within `recordings/` that contain synchronized videos
-   - You may need to reload the workspace if recordings were added while the application was running
+   - Recordings are detected from subfolders inside `recordings/` and from external sessions configured in **File -> Configure Paths...**
 3. Choose a tracker from the dropdown menu
 4. Click **Process** to begin landmark tracking and triangulation
 5. Results appear in the 3D viewer when processing completes
-6. Open the recording's output subfolder to access trajectory files
+6. Open the results folder link to access trajectory files
 
 ## Output Files
 
-After processing, output is saved to a subfolder named after the tracker within the recording directory (e.g., `recordings/walking/ONNX_rtmpose_t_halpe26/`).
+After processing, Caliscope saves outputs under `outputs/recordings/<session>/<tracker>/` (for example `outputs/recordings/walking/ONNX_rtmpose_t_halpe26/`).
 
 | File | Format | Description |
 |------|--------|-------------|

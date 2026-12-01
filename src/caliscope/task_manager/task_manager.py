@@ -4,7 +4,7 @@ import logging
 import uuid
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QThread
+from PySide6.QtCore import QObject, QThread, Signal
 
 from caliscope.task_manager.cancellation import CancellationToken
 from caliscope.task_manager.task_handle import TaskHandle
@@ -55,6 +55,8 @@ class TaskManager(QObject):
     without cleanup. Tracks active tasks and provides abort functionality.
     """
 
+    active_tasks_changed = Signal()
+
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._tasks: dict[str, tuple[TaskHandle, _WorkerThread]] = {}
@@ -88,6 +90,7 @@ class TaskManager(QObject):
         thread.finished.connect(lambda: self._cleanup_task(task_id))
 
         self._tasks[task_id] = (handle, thread)
+        self.active_tasks_changed.emit()
 
         if auto_start:
             logger.info(f"Starting task '{name}' (id={task_id})")
@@ -146,6 +149,7 @@ class TaskManager(QObject):
         if task_id in self._tasks:
             handle, _ = self._tasks.pop(task_id)
             logger.debug(f"Cleaned up task '{handle.name}' (id={task_id})")
+            self.active_tasks_changed.emit()
 
     @property
     def running_tasks(self) -> list[TaskHandle]:

@@ -51,7 +51,7 @@ the result by the quality report on the <b>{TabName.EXTRINSICS}</b> tab rather t
 assuming it worked.</p>
 
 <p>To calibrate intrinsics here, add <code>calibration/intrinsic/cam_N.mp4</code> videos
-and this tab will activate.</p>
+or point to an external folder in <b>File &rarr; Configure Paths...</b>, and this tab will activate.</p>
 
 <p><a href="{DOCS_URL}" style="color: {link_color};">Skipping intrinsic calibration: documentation</a></p>
 """
@@ -83,8 +83,9 @@ reviewed or redone here. They came from an earlier calibration or an import.</p>
 {rows}
 </table>
 
-<p>To recalibrate a camera, add <code>calibration/intrinsic/cam_N.mp4</code> for it and
-this tab will activate. The new result replaces the stored values for that camera.</p>
+<p>To recalibrate a camera, add <code>calibration/intrinsic/cam_N.mp4</code> (or configure
+external intrinsic paths in <b>File &rarr; Configure Paths...</b>) and this tab will activate.
+The new result replaces the stored values for that camera.</p>
 """
     if uncalibrated:
         ids = ", ".join(str(camera.cam_id) for camera in uncalibrated)

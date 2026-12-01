@@ -48,6 +48,7 @@ from caliscope.gui.widgets.aruco_marker_set_panel import ArucoMarkerSetPanel
 from caliscope.gui.widgets.chessboard_config_panel import ChessboardConfigPanel
 from caliscope.gui.widgets.charuco_config_panel import CharucoConfigPanel
 from caliscope.gui.widgets.folder_link import FolderLink
+from caliscope.gui.widgets.link_label import LinkLabel
 from caliscope.workspace_coordinator import WorkspaceCoordinator
 
 logger = logging.getLogger(__name__)
@@ -170,6 +171,8 @@ class ProjectSetupView(QWidget):
     """
 
     tab_navigation_requested = Signal(str)  # Tab name to navigate to
+    configure_paths_requested = Signal()  # Open File -> Configure Paths...
+    reset_calibration_requested = Signal()  # Confirm and reset stale calibration
 
     def __init__(self, coordinator: WorkspaceCoordinator) -> None:
         super().__init__()
@@ -251,6 +254,14 @@ class ProjectSetupView(QWidget):
         layout.addWidget(
             self._project_folder_link, alignment=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
         )
+
+        self._custom_paths_link = LinkLabel(font_size_px=11)
+        self._custom_paths_link.setObjectName("customInputPathsLink")
+        self._custom_paths_link.setText("Custom input paths active")
+        self._custom_paths_link.setToolTip("Open File -> Configure Paths... to review or edit external video paths.")
+        self._custom_paths_link.clicked.connect(self.configure_paths_requested.emit)
+        self._custom_paths_link.setVisible(self._coordinator.workspace_guide.inputs.has_overrides)
+        layout.addWidget(self._custom_paths_link, alignment=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
 
         return row
@@ -411,6 +422,15 @@ class ProjectSetupView(QWidget):
         self._file_feedback_label.setWordWrap(True)
         apply_style(self._file_feedback_label, Style.MUTED_TEXT)
         layout.addWidget(self._file_feedback_label)
+
+        self._reset_calibration_btn = QPushButton("Reset Calibration...")
+        self._reset_calibration_btn.setObjectName("resetCalibrationButton")
+        self._reset_calibration_btn.setToolTip(
+            "Clear camera_array.toml and outputs/extrinsic/ so cameras are re-detected from current videos."
+        )
+        self._reset_calibration_btn.clicked.connect(self.reset_calibration_requested.emit)
+        self._reset_calibration_btn.hide()
+        layout.addWidget(self._reset_calibration_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         # Create workflow step rows
         self._intrinsic_row = WorkflowStepRow("Intrinsic Calibration", TabName.INTRINSICS)
@@ -787,7 +807,16 @@ class ProjectSetupView(QWidget):
         if status.camera_count > 0:
             self._camera_count_label.setText(f"Detected cameras: {status.camera_count}")
         else:
-            self._camera_count_label.setText("No cameras detected (add cam_N.mp4 files to calibration/extrinsic/)")
+            ext_folder = self._coordinator.workspace_guide.extrinsic_folder()
+            if ext_folder is not None:
+                ext_display = self._coordinator.workspace_guide.display_path(ext_folder)
+                self._camera_count_label.setText(
+                    f"No cameras detected (add cam_N.mp4 files to {ext_display}/ or use File -> Configure Paths...)"
+                )
+            else:
+                self._camera_count_label.setText(
+                    "No cameras detected (review extrinsic video paths in File -> Configure Paths...)"
+                )
 
         self._update_file_feedback(status)
         self._update_intrinsic_row(status)
@@ -811,6 +840,12 @@ class ProjectSetupView(QWidget):
             ("Extrinsic videos", status.extrinsic_video_issues),
             ("Recordings", status.recording_issues),
         )
+        has_resolution_mismatch = any(issue.code == "resolution_mismatch" for issue in status.extrinsic_video_issues)
+        expected_ext = set(self._coordinator.workspace_guide.expected_extrinsic_cam_ids())
+        stored_cams = set(self._coordinator.camera_array.cameras.keys())
+        has_stale_cameras = bool(expected_ext) and bool(stored_cams - expected_ext)
+        self._reset_calibration_btn.setVisible(has_resolution_mismatch or has_stale_cameras)
+
         if not any(issues for _, issues in issue_groups):
             detail = "Calibration video file names and locations look correct."
             if intrinsic_is_optional_absence:
@@ -838,29 +873,29 @@ class ProjectSetupView(QWidget):
             # Pre-calibrated intrinsics (imported or from an earlier session) with no videos to redo them.
             detail = (
                 f"Intrinsics loaded from camera_array.toml for cameras {_cam_labels(calibrated)}; "
-                "no intrinsic video files in workspace"
+                "no intrinsic video files found"
             )
         elif step_status == StepStatus.COMPLETE:
             detail = f"{status.camera_count}/{status.camera_count} cameras calibrated"
         elif step_status == StepStatus.AVAILABLE:
             detail = (
-                f"Video files in workspace for cameras {_cam_labels(present)}; "
+                f"Video files found for cameras {_cam_labels(present)}; "
                 f"{len(calibrated)}/{status.camera_count} calibrated"
             )
         elif status.camera_count > 0 and not present and calibrated:
             detail = (
-                f"No intrinsic video files in workspace. Intrinsics loaded from camera_array.toml for cameras "
+                f"No intrinsic video files found. Intrinsics loaded from camera_array.toml for cameras "
                 f"{_cam_labels(calibrated)}; extrinsic calibration must estimate the rest, "
                 "which is experimental and may give poor results."
             )
         elif status.camera_count > 0 and not present:
             detail = (
-                "No intrinsic video files in workspace. Extrinsic calibration must estimate intrinsics, "
+                "No intrinsic video files found. Extrinsic calibration must estimate intrinsics, "
                 "which is experimental and may give poor results."
             )
         elif status.intrinsic_videos_missing:
             detail = (
-                f"Video files in workspace for cameras {_cam_labels(present)}; "
+                f"Video files found for cameras {_cam_labels(present)}; "
                 f"missing cam {_cam_labels(status.intrinsic_videos_missing)}"
             )
         else:

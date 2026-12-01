@@ -53,7 +53,8 @@ class ExtrinsicCalibrationTab(QWidget):
 
         self._extrinsic_folder_link = FolderLink(
             "Open extrinsic video folder",
-            self._coordinator.workspace_guide.extrinsic_dir,
+            self._coordinator.workspace_guide.extrinsic_folder(),
+            unavailable_tooltip="Videos span multiple folders (configured via File -> Configure Paths...)",
         )
         layout.addWidget(self._extrinsic_folder_link, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -83,7 +84,10 @@ class ExtrinsicCalibrationTab(QWidget):
 
     def _refresh_from_workspace(self) -> None:
         """Follow the workspace: extraction output that landed after tab build."""
-        self._extrinsic_folder_link.set_folder(self._coordinator.workspace_guide.extrinsic_dir)
+        self._extrinsic_folder_link.set_folder(
+            self._coordinator.workspace_guide.extrinsic_folder(),
+            unavailable_tooltip="Videos span multiple folders (configured via File -> Configure Paths...)",
+        )
         if self._presenter is not None:
             self._presenter.refresh_from_workspace()
 

@@ -115,17 +115,16 @@ Caliscope automatically aligns the videos during processing, inserting blank fra
 
 ### Calibration Output
 
-After successful extrinsic calibration, Caliscope creates output in subdirectories:
+After extrinsic calibration finishes, Caliscope writes all generated artifacts under `outputs/` in the workspace.
+Input video directories stay read-only.
 
 ```
 workspace/
-└── calibration/
+└── outputs/
+    ├── intrinsic/
+    │   └── reports/
+    │       └── cam_0.toml           # Per-camera intrinsic calibration report
     └── extrinsic/
-        ├── cam_0.mp4
-        ├── cam_1.mp4
-        ├── cam_2.mp4
-        ├── timestamps.csv           # If per-frame timing was provided
-        ├── inferred_timestamps.csv  # Caliscope's timing assumptions when no timestamps.csv provided (not read back)
         ├── CHARUCO/                 # Extraction output (tracker name varies)
         │   └── image_points.csv
         └── capture_volume/          # Calibration result
@@ -134,13 +133,13 @@ workspace/
             └── world_points.csv
 ```
 
-The `capture_volume/` directory contains the complete calibrated camera system and can be used for 3D reconstruction of motion capture data. This workspace structure works with both the GUI and scripting workflows.
+The `outputs/extrinsic/capture_volume/` directory holds the calibrated camera system used for 3D reconstruction.
 Scripts can load calibration results with `CameraArray.from_toml()` and save with `CaptureVolume.save()`.
 
 ## Stage 3: Recording and Reconstruction
 
-For each motion capture session, create a subfolder within `recordings/` and populate it with synchronized videos.
-The same synchronization rules apply: provide a `timestamps.csv` if you have per-frame timing, or Caliscope infers from the video files (see [Frame Synchronization](#frame-synchronization)).
+For each motion capture session, create a subfolder inside `recordings/` and place synchronized videos in it.
+The same synchronization rules apply: provide a `timestamps.csv` if you have per-frame timing, or Caliscope infers frame times in memory from the video files (see [Frame Synchronization](#frame-synchronization)).
 
 ```
 workspace/
@@ -152,22 +151,42 @@ workspace/
         └── timestamps.csv          # Optional: same format as extrinsic
 ```
 
-After processing with a motion tracking system, output files are created in a tracker-named subdirectory:
+After reconstruction finishes, Caliscope writes the output files under `outputs/recordings/`:
 
 ```
 workspace/
-└── recordings/
-    └── walking_trial/
-        ├── cam_0.mp4
-        ├── cam_1.mp4
-        ├── cam_2.mp4
-        ├── timestamps.csv                  # If provided
-        └── ONNX_rtmpose_t_halpe26/          # Output subdirectory (tracker name)
-            ├── camera_array.toml            # Snapshot of calibration used
-            ├── xy_ONNX_rtmpose_t_halpe26.csv
-            ├── xyz_ONNX_rtmpose_t_halpe26.csv
-            ├── xyz_ONNX_rtmpose_t_halpe26_labelled.csv
-            └── xyz_ONNX_rtmpose_t_halpe26.trc
+└── outputs/
+    └── recordings/
+        └── walking_trial/
+            └── ONNX_rtmpose_t_halpe26/          # Output subdirectory (tracker name)
+                ├── camera_array.toml            # Snapshot of calibration used
+                ├── xy_ONNX_rtmpose_t_halpe26.csv
+                ├── xyz_ONNX_rtmpose_t_halpe26.csv
+                ├── xyz_ONNX_rtmpose_t_halpe26_labelled.csv
+                └── xyz_ONNX_rtmpose_t_halpe26.trc
+```
+
+## External Video Paths and Arbitrary Filenames
+
+You do not need to copy or rename raw videos into the workspace.
+Open **File -> Configure Paths...** to point intrinsic calibration, extrinsic calibration, or recording sessions to external locations.
+
+Each source supports three modes:
+
+- **Default:** reads `cam_N.mp4` from the standard workspace folder.
+- **External Folder:** reads `cam_N.mp4` (and optional `timestamps.csv`) from any directory on disk or a network share.
+- **Explicit Camera Files:** maps each integer camera ID to any video file path, supporting arbitrary filenames, multiple folders, and optional explicit `timestamps.csv`.
+
+Caliscope saves these overrides under `[inputs]` in `project_settings.toml` and reloads the workspace when you click **Apply & Reload**.
+Because all generated artifacts live under `outputs/` in the workspace, external source folders are never modified.
+
+```toml
+[inputs.extrinsic]
+folder = "/data/rig_a/extrinsics"
+
+[inputs.recordings.walk_01.files]
+"0" = "/data/day1/GX010042.MP4"
+"1" = "/data/day1/GX010043.MP4"
 ```
 
 ## Output Files

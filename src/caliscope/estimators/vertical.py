@@ -21,7 +21,7 @@ install; only running the field net requires the ``[tracking]`` extra.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -228,6 +228,8 @@ def estimate_vertical(
     cameras: CameraArray,
     *,
     frames_per_camera: int = 12,
+    progress: Callable[[int, str], None] | None = None,
+    download_progress: Callable[[int, int], None] | None = None,
 ) -> VerticalEstimate:
     """Estimate a per-camera up vector from video, using GeoCalib's field net.
 
@@ -243,7 +245,9 @@ def estimate_vertical(
     import concurrent.futures
     from concurrent.futures import ThreadPoolExecutor
 
-    model_path = ensure_model(GEOCALIB_FIELDS_SPEC)
+    if progress is not None:
+        progress(0, "Loading GeoCalib model")
+    model_path = ensure_model(GEOCALIB_FIELDS_SPEC, progress_callback=download_progress)
     session = _load_session(model_path)
     input_name = session.get_inputs()[0].name
 
@@ -266,8 +270,11 @@ def estimate_vertical(
 
     up_per_cam: dict[int, NDArray] = {}
     spread_per_cam: dict[int, float] = {}
+    total_cams = len(cam_args)
+    if progress is not None:
+        progress(10, f"Estimating vertical (0/{total_cams} cameras)")
 
-    with ThreadPoolExecutor(max_workers=len(cam_args)) as executor:
+    with ThreadPoolExecutor(max_workers=max(1, total_cams)) as executor:
         futures = {
             executor.submit(
                 _process_camera_vertical,
@@ -281,10 +288,15 @@ def estimate_vertical(
             ): cam_id
             for cam_id, video, fx, fy in cam_args
         }
+        completed = 0
         for future in concurrent.futures.as_completed(futures):
             cam_id, consensus, spread, ups = future.result()
             up_per_cam[cam_id] = consensus
             spread_per_cam[cam_id] = spread
+            completed += 1
+            if progress is not None:
+                pct = 10 + int(90 * completed / max(1, total_cams))
+                progress(pct, f"Estimating vertical ({completed}/{total_cams} cameras)")
             logger.info(
                 f"cam {cam_id}: up {consensus.round(4).tolist()}, frame spread {spread:.4f} deg over {len(ups)} frames"
             )

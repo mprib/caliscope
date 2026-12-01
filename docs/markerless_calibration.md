@@ -1,17 +1,35 @@
-# Markerless Calibration (Experimental)
+# Pose-Based Calibration
 
-This is an experimental scripting alternative to [target-based calibration](calibration_targets.md).
+Pose-based calibration is a scripting alternative to [board-based calibration](calibration_targets.md).
 The standard workflow uses a board or marker with identifiable corners and known dimensions.
-Here, a pose tracker identifies matching body keypoints across synchronized camera views to estimate the cameras' relative positions and orientations.
+Here, a pose tracker identifies matching body keypoints across synchronized camera views to estimate each camera's relative position and orientation.
 
-Without a target of known size, the result needs a separate scale measurement and coordinate frame.
-The example uses a measured distance between cameras for scale, Caliscope's built-in vertical estimate to find which direction is up, and a low tracked point to set the floor height.
-The vertical estimate runs a [GeoCalib](https://github.com/cvg/GeoCalib) model converted to ONNX, so it needs nothing beyond the `[tracking]` extra.
+Without a calibration board of known size, the result needs a separate scale measurement and coordinate frame.
+The example below scales the rig to the subject's height using summed body-segment lengths, estimates vertical from each camera's video with [GeoCalib](https://github.com/cvg/GeoCalib) (bundled as ONNX, requiring nothing beyond the `[tracking]` extra), and sets the floor at the lowest reconstructed 3D point.
+If you have a measured distance between two cameras instead of the subject's height, you can pass `CameraDistance` to `volume.scaled(...)`.
 The example then centers the origin between the cameras.
 
-!!! warning "Experimental"
-    In a nine-camera BioCV benchmark from one straight-line walk, markerless calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
+!!! note "Validation"
+    In a nine-camera BioCV benchmark from one straight-line walk, pose-based calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
     See [Validation](validation.md) for the full benchmark setup and results.
+
+## Try the runnable demo
+
+To run this workflow end to end on public data without preparing your own videos, install the tracking extra and run:
+
+```bash
+caliscope demo
+```
+
+Or run it directly with `uvx` without a local checkout:
+
+```bash
+uvx --from "caliscope[tracking]" caliscope demo
+```
+
+The command downloads Pose2Sim's four-camera `Demo_SinglePerson` recording, its Qualisys reference calibration, and the required ONNX models on first run.
+It then runs the pose-based calibration pipeline, prints the accuracy report, and opens a synced 3D and video viewer in your browser (Three.js loads from a CDN).
+Pass `--no-serve` to export the playback bundle and exit without starting the local server.
 
 ## Install
 
@@ -36,8 +54,11 @@ Track IDs are local to each camera.
 Calibration relies on the recording protocol to select the same person across views, because matching people across cameras needs the camera poses this workflow produces.
 Once the cameras are calibrated, [cross-camera track association](track_association.md) links every person's tracks across the rig.
 
-The box-edge margin is an explicit threshold in original image pixels.
-It is separate from detector confidence and overlap-suppression settings.
+`exclude_edge_boxes(margin_px=24)` drops any detection whose bounding box comes within `margin_px` original image pixels of any frame border.
+When a person walks into or out of view and gets clipped by the image edge, pose estimators can place off-frame joints along the border, where lens distortion is also largest.
+Dropping border-clipped boxes keeps those biased keypoints out of calibration.
+The default `24` pixels works well for standard 1080p framing.
+Lower `margin_px` (or pass `0`) if a camera frames the subject tightly near the top or bottom edge, or during post-calibration reconstruction when you want to keep tracking close to the border.
 The generic `extract_image_points_multicam` entry point remains available; with a detector-backed ONNX tracker, it chooses the largest box independently in each frame.
 
 Each video needs the same camera ID it had during intrinsic calibration.
@@ -47,15 +68,14 @@ Choose the alignment policy by building a `SynchronizedTimestamps` object and pa
 The tracking workflow does not infer timing offsets from body motion.
 The generic [multicamera extraction workflow](scripting.md#step-4-extract-time-aligned-points-for-extrinsic-calibration) still supports timestamp-based synchronization.
 
-Measure the distance between two cameras in meters.
-This measurement supplies the metric scale that pose keypoints cannot supply on their own.
+Record the calibration subject's height in meters (or measure the distance between two cameras in meters) to set metric scale.
 
 For sideways videos, pass `rotation_counts` to `track_objects`, for example `rotation_counts={2: 1}` to turn camera 2 by one quarter turn for tracking.
 Saved boxes record the rotation for the keypoint pass; both boxes and keypoints return in the original image coordinates.
 
 ## Run the calibration
 
-Edit the paths, camera IDs, and measured distance in this script.
+Edit the paths, camera IDs, and subject height in this script.
 The camera-array TOML must contain the intrinsic matrices and distortion coefficients from your intrinsic calibration.
 
 ```python
@@ -65,7 +85,6 @@ from pathlib import Path
 from caliscope import MODELS_DIR
 from caliscope.api import (
     CameraArray,
-    CameraDistance,
     calibrate_extrinsics,
     estimate_keypoints,
     estimate_vertical,
@@ -77,15 +96,14 @@ from caliscope.trackers.model_card import ModelCard
 from caliscope.trackers.model_download import download_and_extract_model
 from caliscope.trackers.onnx_tracker import OnnxTracker
 
-# Change these paths and camera IDs to match your intrinsic calibration and videos.
+# Change these paths, camera IDs, and stature to match your recording.
 CAMERA_ARRAY_TOML = Path("intrinsics/camera_array.toml")
 VIDEOS = {
     0: Path("markerless/cam_0.mp4"),
     1: Path("markerless/cam_1.mp4"),
     2: Path("markerless/cam_2.mp4"),
 }
-EDGE_MARGIN_PX = 24  # Source-image pixels; set for your recording.
-BASELINE = CameraDistance(cam_a=0, cam_b=2, meters=3.20)
+SUBJECT_HEIGHT_M = 1.70
 OUTPUT_DIR = Path("markerless_capture_volume")
 
 # Load the packaged RTMPose-l Halpe26 card without starting the GUI.
@@ -97,11 +115,11 @@ if not card.detector.onnx_exists:
     download_and_extract_model(card.detector, MODELS_DIR)
 tracker = OnnxTracker(card)
 
-# Detect and track boxes, then select the most prominent person per camera.
+# Detect and track boxes, drop border-clipped boxes (24 px default), and keep the primary person.
 cameras = CameraArray.from_toml(CAMERA_ARRAY_TOML)
 timestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
 box_tracks = track_objects(VIDEOS, tracker.detector, timestamps=timestamps, frame_step=1)
-subject_boxes = box_tracks.exclude_edge_boxes(margin_px=EDGE_MARGIN_PX).primary_tracks()
+subject_boxes = box_tracks.exclude_edge_boxes().primary_tracks()
 
 # Estimate keypoints only in the retained boxes.
 image_points = estimate_keypoints(
@@ -118,10 +136,10 @@ run = calibrate_extrinsics(
 )
 volume = run.capture_volume
 
-# Set +Z from GeoCalib's vertical estimate, then anchor scale and origin.
+# Anchor scale to subject height, orient +Z from GeoCalib vertical, and set the floor.
 vertical = estimate_vertical(VIDEOS, cameras)
+volume = volume.scaled(card.stature_cue(meters=SUBJECT_HEIGHT_M))
 volume = volume.oriented(up=vertical.up_per_cam)
-volume = volume.scaled(BASELINE)
 volume = volume.grounded()
 volume = volume.centered()
 

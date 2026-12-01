@@ -10,45 +10,42 @@ protocol parameter instead.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 import threading
-from typing import Protocol, runtime_checkable
+import time
 
 from rich.console import Console
-from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn, MofNCompleteColumn, TaskID
+from rich.progress import (
+    BarColumn,
+    DownloadColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TaskID,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+    TransferSpeedColumn,
+)
 from rich.table import Table
 from rich import box
 
 from caliscope.core.calibrate_intrinsics import IntrinsicCalibrationOutput, IntrinsicCalibrationReport
 from caliscope.core.capture_volume import CaptureVolume
 from caliscope.core.point_data import ImagePoints
+from caliscope.progress import ProgressCallback
 
-
-# --- Protocol ---
-
-
-@runtime_checkable
-class ProgressCallback(Protocol):
-    """Protocol for reporting extraction progress.
-
-    Core functions call these methods without knowing whether the
-    implementation is Rich, logging, or a no-op.
-    """
-
-    def on_video_start(self, cam_id: int, total_frames: int) -> None:
-        """Called when extraction begins for a camera's video."""
-        ...
-
-    def on_frame(self, cam_id: int, frame_index: int, n_points: int) -> None:
-        """Called after each frame is processed."""
-        ...
-
-    def on_video_complete(self, cam_id: int) -> None:
-        """Called when extraction finishes for a camera's video."""
-        ...
-
-    def on_info(self, message: str) -> None:
-        """Called to emit a non-progress informational message."""
-        ...
+__all__ = [
+    "ProgressCallback",
+    "RichProgressBar",
+    "rich_download_progress",
+    "rich_stage_spinner",
+    "print_intrinsic_report",
+    "print_extrinsic_report",
+    "print_camera_pair_coverage",
+    "print_coverage_grid",
+]
 
 
 # --- Progress ---
@@ -57,30 +54,39 @@ class ProgressCallback(Protocol):
 class RichProgressBar:
     """Rich progress bar implementing ProgressCallback.
 
-    Usage:
-        progress = RichProgressBar()
-        points = extract_image_points(videos, tracker, progress=progress)
+    Always use as a context manager so the live display stops cleanly:
 
-    Or as context manager for explicit lifecycle:
-        with RichProgressBar() as progress:
-            points = extract_image_points(videos, tracker, progress=progress)
+        with RichProgressBar(label="Detecting people", unit="boxes") as progress:
+            boxes = track_objects(videos, detector, timestamps=ts, progress=progress)
     """
 
-    def __init__(self, console: Console | None = None) -> None:
-        self._console = console or Console()
+    def __init__(
+        self,
+        console: Console | None = None,
+        *,
+        label: str | None = None,
+        unit: str = "pts",
+    ) -> None:
+        self._console = console or Console(stderr=True)
+        self._label = label
+        self._unit = unit
+        self._disable = not self._console.is_terminal
         self._progress = Progress(
             TextColumn("[bold blue]{task.description}"),
             BarColumn(),
             MofNCompleteColumn(),
             TimeRemainingColumn(),
             console=self._console,
+            disable=self._disable,
         )
         self._tasks: dict[int, TaskID] = {}
         self._total_landmarks: dict[int, int] = {}
         self._started = False
+        self._label_printed = False
         self._lock = threading.Lock()
 
     def __enter__(self) -> RichProgressBar:
+        self._print_label_if_needed()
         self._progress.start()
         self._started = True
         return self
@@ -89,16 +95,23 @@ class RichProgressBar:
         self._progress.stop()
         self._started = False
 
+    def _print_label_if_needed(self) -> None:
+        if self._label and not self._label_printed and not self._disable:
+            self._console.print(f"[dim]{self._label}[/dim]")
+            self._label_printed = True
+
     def _ensure_started(self) -> None:
         """Start the progress display if not already started. Must be called while lock is held."""
         if not self._started:
+            self._print_label_if_needed()
             self._progress.start()
             self._started = True
 
     def on_info(self, message: str) -> None:
         with self._lock:
             self._ensure_started()
-            self._progress.console.print(f"  [dim]{message}[/dim]")
+            if not self._disable:
+                self._progress.console.print(f"  [dim]{message}[/dim]")
 
     def on_video_start(self, cam_id: int, total_frames: int) -> None:
         with self._lock:
@@ -114,11 +127,11 @@ class RichProgressBar:
 
                 total_pts = self._total_landmarks[cam_id]
                 pts_str = f"{total_pts / 1000:.1f}k" if total_pts >= 1000 else str(total_pts)
-                suffix = f"  {pts_str} pts"
+                suffix = f"  {pts_str} {self._unit}" if self._unit else ""
 
                 self._progress.update(
                     self._tasks[cam_id],
-                    completed=frame_index + 1,
+                    completed=frame_index,
                     description=f"  cam {cam_id}{suffix}",
                 )
 
@@ -127,6 +140,75 @@ class RichProgressBar:
             if cam_id in self._tasks:
                 task = self._progress.tasks[self._tasks[cam_id]]
                 self._progress.update(self._tasks[cam_id], completed=task.total)
+
+
+@contextmanager
+def rich_download_progress(
+    description: str,
+    *,
+    console: Console | None = None,
+) -> Generator[Callable[[int, int], None], None, None]:
+    """Context manager yielding a ``(bytes_downloaded, total_bytes)`` Rich progress callback."""
+    cons = console or Console(stderr=True)
+    if not cons.is_terminal:
+        cons.print(f"  {description} ...")
+        yield lambda _done, _total: None
+        return
+
+    with Progress(
+        TextColumn("  [bold blue]{task.description}"),
+        BarColumn(),
+        DownloadColumn(),
+        TransferSpeedColumn(),
+        TimeRemainingColumn(),
+        console=cons,
+        transient=False,
+    ) as progress:
+        task_id = progress.add_task(description, total=None)
+
+        def _update(bytes_downloaded: int, total_bytes: int) -> None:
+            total = total_bytes if total_bytes > 0 else None
+            progress.update(task_id, completed=bytes_downloaded, total=total)
+
+        yield _update
+
+
+@contextmanager
+def rich_stage_spinner(
+    initial_message: str,
+    *,
+    console: Console | None = None,
+) -> Generator[Callable[[int, str], None], None, None]:
+    """Context manager yielding a ``(pct, message)`` callback that drives a Rich spinner."""
+    cons = console or Console(stderr=True)
+    t0 = time.perf_counter()
+    if not cons.is_terminal:
+        last_msg = ""
+
+        def _plain(_pct: int, msg: str) -> None:
+            nonlocal last_msg
+            if msg and msg != last_msg:
+                last_msg = msg
+                cons.print(f"  {msg} ...")
+
+        yield _plain
+        return
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[bold blue]{task.description}"),
+        TimeElapsedColumn(),
+        console=cons,
+        transient=True,
+    ) as progress:
+        task_id = progress.add_task(initial_message, total=None)
+
+        def _update(_pct: int, msg: str) -> None:
+            if msg:
+                progress.update(task_id, description=msg)
+
+        yield _update
+        _ = t0
 
 
 # --- Internal helpers ---

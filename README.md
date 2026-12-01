@@ -31,7 +31,7 @@ In the desktop app, calibrate lenses with a ChArUco board or chessboard, and cam
 The scripting API also accepts a chessboard for camera positions.
 The measured dimensions of your calibration target set the scale of the result.
 
-An [experimental markerless workflow](https://mprib.github.io/caliscope/markerless_calibration/) calibrates camera positions and orientations from a person moving through the scene instead of a target (lens calibration required in advance).
+A [pose-based workflow](https://mprib.github.io/caliscope/markerless_calibration/) calibrates camera positions and orientations from a person moving through the scene instead of a calibration board (lens calibration required in advance).
 See [Validation](#validation) for measured performance on a nine-camera benchmark.
 
 ## Validation
@@ -39,7 +39,7 @@ See [Validation](#validation) for measured performance on a nine-camera benchmar
 Caliscope v0.12.0 was compared with the Qualisys-aligned reference calibration supplied with the [BioCV Motion Capture Dataset](https://doi.org/10.15125/BATH-01258) (Evans et al., 2024) across nine cameras, 13 participants, and 116 held-out trials (walking, running, jumping, and hopping).
 All three camera rigs shared BioCV's fixed lens intrinsics and RTMPose-m (Halpe26) 2D keypoints to isolate extrinsic calibration.
 
-| Difference from BioCV (median across 13 participants) | Board | Markerless (one walk) |
+| Difference from BioCV (median across 13 participants) | Board | Pose-based (one walk) |
 |---|---:|---:|
 | **Camera geometry** | | |
 |  Camera centre | 0.76 mm | 29.1 mm |
@@ -50,10 +50,10 @@ All three camera rigs shared BioCV's fixed lens intrinsics and RTMPose-m (Halpe2
 |  Joint trajectory, vertical | 0.2 mm | 2.1 mm |
 |  Joint angle | 0.09° | 0.18° |
 
-*\*Fixed room axes defined by the straight-line walk used for markerless calibration (forward/backward along the walkway, left/right across it).*
+*\*Fixed room axes defined by the straight-line walk used for pose-based calibration (forward/backward along the walkway, left/right across it).*
 
 Board calibration agreed with the reference to a median camera-centre difference of 0.76 mm and joint angle difference of 0.09°.
-Markerless calibration from a single straight-line walk preserved joint angles and left/right and vertical positions, but shifted positions along the walkway depending on location.
+Pose-based calibration from a single straight-line walk preserved joint angles and left/right and vertical positions, but shifted positions along the walkway depending on location.
 A potential reason is that a single straight walk concentrates keypoints in a narrow corridor along one axis.
 Broader movement patterns may produce different results.
 

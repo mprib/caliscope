@@ -1,0 +1,48 @@
+:root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #cdd6f4; background: #11111b; font-size: 14px; --muted: #a6adc8; --border: #313244; --accent: #89b4fa; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { height: 100dvh; min-height: 540px; display: flex; flex-direction: column; padding: 0 24px 18px; }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; padding: 18px 0; }
+.eyebrow { font-size: 10px; font-weight: 700; letter-spacing: .19em; color: var(--accent); }
+h1 { margin: 4px 0 0; font-size: 22px; font-weight: 550; letter-spacing: -.03em; }
+h3 { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .12em; margin: 24px 0 10px; }
+h3:first-child { margin-top: 0; }
+button, select { border: 1px solid #45475a; border-radius: 7px; padding: 8px 12px; color: #cdd6f4; background: #313244; font: inherit; cursor: pointer; }
+button:hover { border-color: #89b4fa; background: #45475a; }
+button:disabled, input:disabled, select:disabled { opacity: .4; cursor: default; }
+.workspace { min-height: 0; flex: 1; display: grid; grid-template-columns: 240px 1fr; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+aside { background: #181825; padding: 20px 18px; overflow-y: auto; border-right: 1px solid var(--border); }
+.muted, .hint { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.layer { display: flex; gap: 9px; align-items: center; margin: 12px 0; cursor: pointer; font-size: 13px; }
+.camera-buttons { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 10px; }
+.camera-buttons button { padding: 7px 6px; font-size: 12px; }
+.camera-buttons button[aria-pressed="true"] { background: #89dceb; border-color: #89dceb; color: #11111b; font-weight: 700; }
+.view-rig { display: block; margin: 0 0 10px; color: var(--muted); font-size: 11px; }
+.view-rig select { display: block; width: 100%; margin-top: 6px; font-size: 12px; padding: 6px 8px; }
+.video-control { display: block; margin-top: 12px; color: var(--muted); font-size: 11px; }
+.video-control label, .video-control input { display: block; margin-top: 6px; width: 100%; }
+#metrics table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+#metrics td { padding: 4px 0; border-bottom: 1px solid var(--border); }
+#metrics td:last-child { text-align: right; color: #a6e3a1; font-weight: 500; }
+input[type=checkbox] { accent-color: var(--accent); margin: 0; width: 15px; height: 15px; }
+.swatch { height: 8px; width: 8px; border-radius: 50%; flex-shrink: 0; }
+.divider { height: 1px; background: var(--border); margin: 20px 0 16px; }
+#viewport { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #1e1e2e; }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); pointer-events: none; }
+#video-overlay { position: absolute; z-index: 1; object-fit: fill; pointer-events: none; }
+#track-overlay { position: absolute; z-index: 2; pointer-events: none; }
+#camera-frame { position: absolute; z-index: 2; border: 1px solid #89dceb; box-shadow: inset 0 0 0 1px #89dceb33; pointer-events: none; }
+.axis-key { position: absolute; right: 20px; bottom: 16px; display: flex; gap: 12px; font-size: 11px; font-weight: 600; pointer-events: none; }
+.axis-x { color: #f38ba8; } .axis-y { color: #a6e3a1; } .axis-z { color: #89b4fa; }
+#tooltip { position: absolute; z-index: 3; pointer-events: none; white-space: pre; line-height: 1.6; border: 1px solid #45475a; border-radius: 6px; padding: 8px 11px; color: #cdd6f4; background: #181825ee; font-size: 11px; box-shadow: 0 5px 18px #0005; }
+footer { padding: 14px 0 0; display: flex; gap: 20px; align-items: center; }
+.transport { display: flex; gap: 6px; }
+#play { min-width: 70px; }
+.timeline { flex: 1; min-width: 70px; }
+#readout { display: block; font-size: 11px; color: #bac2de; font-variant-numeric: tabular-nums; margin-bottom: 6px; }
+input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.speed { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.loop { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+#error { border: 1px solid #f38ba8; background: #33232d; padding: 10px 12px; border-radius: 7px; margin: 0 0 12px; }
+[hidden] { display: none !important; }

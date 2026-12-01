@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Caliscope · Pose-Based Calibration Demo</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.min.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <span class="eyebrow">CALISCOPE · POSE-BASED DEMO</span>
+          <h1 id="title">Pose-based calibration &amp; tracking</h1>
+        </div>
+        <div id="summary" class="muted">Loading playback…</div>
+      </header>
+      <p id="error" role="alert" hidden></p>
+      <section class="workspace">
+        <aside>
+          <h3>Layers</h3>
+          <div id="layers"></div>
+          <section id="camera-views" hidden>
+            <h3>Camera views</h3>
+            <p class="hint">Click a camera to look through its lens.<br />Click again to return to 3D orbit.</p>
+            <label class="view-rig">Look through<select id="view-rig" aria-label="Calibration rig to look through"></select></label>
+            <div id="camera-buttons" class="camera-buttons"></div>
+            <div id="overlay-toggles"></div>
+          </section>
+          <div id="video-control" class="video-control" hidden>
+            <label>Video opacity<input id="video-opacity" type="range" min="0" max="1" value="0.55" step="0.05" /></label>
+          </div>
+          <section id="metrics" hidden>
+            <h3>vs. Qualisys reference</h3>
+            <table id="metrics-table"></table>
+          </section>
+          <div class="divider"></div>
+          <button id="reset" disabled>Reset 3D view</button>
+          <p class="hint">Drag to orbit · right-drag to pan<br />Scroll to zoom · hover joint to inspect</p>
+          <p class="hint">Metres · +Z up (GeoCalib)<br />Grid: 1 metre</p>
+        </aside>
+        <div id="viewport" aria-label="Interactive 3D motion viewport">
+          <div id="empty"><strong>Loading demo…</strong></div>
+          <video id="video-overlay" muted playsinline preload="auto" hidden></video>
+          <canvas id="track-overlay" aria-hidden="true" hidden></canvas>
+          <div id="camera-frame" aria-hidden="true" hidden></div>
+          <div id="tooltip" role="tooltip" hidden></div>
+          <div class="axis-key"><span class="axis-x">X</span><span class="axis-y">Y</span><span class="axis-z">Z</span></div>
+        </div>
+      </section>
+      <footer>
+        <div class="transport">
+          <button id="previous" aria-label="Previous frame" disabled>←</button>
+          <button id="play" disabled>Play</button>
+          <button id="next" aria-label="Next frame" disabled>→</button>
+        </div>
+        <div class="timeline">
+          <label id="readout" for="scrub">Frame — · — s</label>
+          <input id="scrub" type="range" min="0" max="0" value="0" step="1" disabled aria-label="Frame" />
+        </div>
+        <label class="speed">Speed<select id="speed" disabled>
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+        </select></label>
+        <label class="loop"><input id="loop" type="checkbox" checked disabled />Loop</label>
+      </footer>
+    </main>
+    <script>
+      window.__caliscopeViewerLoaded = false;
+      window.setTimeout(function () {
+        if (!window.__caliscopeViewerLoaded) {
+          var err = document.getElementById('error');
+          var empty = document.getElementById('empty');
+          if (err) {
+            err.textContent =
+              'Could not load the 3D viewer (Three.js loads from cdn.jsdelivr.net). Check internet access or ad-blocker settings and reload.';
+            err.hidden = false;
+          }
+          if (empty) empty.hidden = true;
+        }
+      }, 6000);
+    </script>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

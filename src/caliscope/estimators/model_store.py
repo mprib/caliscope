@@ -11,6 +11,7 @@ TOML cards, not ``.onnx`` files.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -37,9 +38,13 @@ class EstimatorModelSpec:
         object.__setattr__(self, "model_path", MODELS_DIR / self.filename)
 
 
-def ensure_model(spec: EstimatorModelSpec) -> Path:
+def ensure_model(
+    spec: EstimatorModelSpec,
+    *,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> Path:
     """Return the local path to the model weights, downloading on first use."""
     if spec.model_path.exists():
         return spec.model_path
     logger.info(f"Estimator model '{spec.name}' not found locally; downloading.")
-    return download_and_extract_model(spec, MODELS_DIR)
+    return download_and_extract_model(spec, MODELS_DIR, progress_callback=progress_callback)

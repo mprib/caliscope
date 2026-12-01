@@ -12,7 +12,7 @@ uv pip install caliscope[gui]   # adds desktop app, 3D visualization, and pose t
 
 Everything below uses the `caliscope.api` module.
 A complete working script is in `scripts/demo_api.py`.
-For a complete markerless calibration recipe using a person and RTMPose, see [Markerless Calibration](markerless_calibration.md).
+For a complete pose-based calibration recipe using a person and RTMPose, see [Pose-Based Calibration](markerless_calibration.md).
 
 For an alternate workflow, `scripts/demo/demo_shared_video_calibration.py` calibrates both intrinsics and extrinsics from one synchronized ChArUco recording.
 The script detects the board once, uses each camera's observations for intrinsic calibration, then uses the combined observations for extrinsic calibration.
@@ -252,7 +252,7 @@ This is the primitive `grounded` and `centered` are built on, exposed for the sh
 
 ### Orienting to gravity without a board
 
-A markerless calibration has no board to align to, so the orientation comes from the scene instead.
+A pose-based calibration has no board to align to, so the orientation comes from the scene instead.
 Estimate the vertical direction from the extrinsic calibration videos before you orient the volume:
 
 ```python
@@ -386,7 +386,7 @@ This workflow does not infer timing offsets or normalize video durations.
 `primary_tracks` keeps the track whose boxes cover the most image area in each camera, counting each pixel once, and gives its boxes `object_id` 0.
 It assumes the largest track in every camera shows the same person and does not check that across cameras.
 Filtering returns a new container, leaving the original available for inspection.
-`exclude_edge_boxes` takes a margin in original image pixels, with boxes touching that margin excluded.
+`exclude_edge_boxes` drops boxes touching a border margin in original image pixels (default `24`) to keep border-clipped detections out of calibration.
 The keypoint pass uses the saved frame correspondence and rotations; it does not independently resynchronize the videos.
 The supplied detector and pose tracker are shared across camera workers and must support concurrent inference; each camera has its own box-association state.
 
@@ -394,7 +394,7 @@ Use `box_tracks.to_csv(path)` and `BoxTracks.from_csv(path)` to save and reload 
 Empty results retain their schema; these new entry points return empty containers when nothing is observed.
 No source gaps are filled.
 The generic extraction entry points retain their existing behavior.
-See [markerless calibration](markerless_calibration.md) for model setup, recording assumptions and the complete workflow.
+See [pose-based calibration](markerless_calibration.md) for model setup, recording assumptions and the complete workflow.
 To link several people across calibrated cameras, see [cross-camera track association](track_association.md).
 
 ## Triangulate with calibrated cameras

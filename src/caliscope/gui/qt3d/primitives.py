@@ -190,6 +190,7 @@ class SphereCloud:
         self._parent_entity = Qt3DCore.QEntity(parent)
         self._transforms: list[Qt3DCore.QTransform] = []
         self._meshes: list[Qt3DExtras.QSphereMesh] = []
+        self._materials: list[Qt3DExtras.QPhongMaterial] = []
 
         for _ in range(n_points):
             entity = Qt3DCore.QEntity(self._parent_entity)
@@ -199,8 +200,9 @@ class SphereCloud:
             mesh.setRings(8)
             mesh.setSlices(8)
 
+            mat = _flat_material(color, entity)
             entity.addComponent(mesh)
-            entity.addComponent(_flat_material(color, entity))
+            entity.addComponent(mat)
 
             transform = Qt3DCore.QTransform(entity)
             transform.setTranslation(self._HIDDEN_POS)
@@ -208,6 +210,7 @@ class SphereCloud:
 
             self._transforms.append(transform)
             self._meshes.append(mesh)
+            self._materials.append(mat)
 
     def update_positions(self, positions: np.ndarray) -> None:
         """Update sphere positions. NaN positions hide the sphere off-screen."""
@@ -222,6 +225,11 @@ class SphereCloud:
         """Update radius of all spheres. Batched property change — no rebuild needed."""
         for mesh in self._meshes:
             mesh.setRadius(radius)
+
+    def set_color(self, color: QColor) -> None:
+        """Update ambient color of all spheres. Batched property change — no rebuild needed."""
+        for mat in self._materials:
+            mat.setAmbient(color)
 
     def set_enabled(self, enabled: bool) -> None:
         """Show or hide the entire point cloud."""

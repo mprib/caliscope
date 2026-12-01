@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 
 import cv2
-from PySide6.QtCore import QUrl, Signal
+from PySide6.QtCore import QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from caliscope.core.aruco_marker import ArucoMarkerSet
+from caliscope.gui.theme import ThemeTokens, current_tokens, get_theme_manager
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,9 @@ class ArucoMarkerSetPanel(QWidget):
         self._marker_set = marker_set
         self._targets_dir = targets_dir
         self._setup_ui()
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -57,12 +61,10 @@ class ArucoMarkerSetPanel(QWidget):
         layout.addWidget(self._summary_label)
 
         # Help link
-        help_label = QLabel(
-            '<a href="https://mprib.github.io/caliscope/aruco_calibration_set/">'
-            "How to set up multi-marker calibration</a>"
-        )
-        help_label.setOpenExternalLinks(True)
-        layout.addWidget(help_label)
+        self._help_label = QLabel()
+        self._help_label.setOpenExternalLinks(True)
+        self._update_help_link(current_tokens())
+        layout.addWidget(self._help_label)
 
         # Button row
         btn_row = QHBoxLayout()
@@ -86,6 +88,17 @@ class ArucoMarkerSetPanel(QWidget):
         layout.addLayout(btn_row)
 
         layout.addStretch()
+
+    def _update_help_link(self, tokens: ThemeTokens) -> None:
+        self._help_label.setText(
+            f'<a href="https://mprib.github.io/caliscope/aruco_calibration_set/" '
+            f'style="color: {tokens.accent_text};">'
+            "How to set up multi-marker calibration</a>"
+        )
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        self._update_help_link(tokens)
 
     def _update_summary(self) -> None:
         ms = self._marker_set

@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QWidget
 
-from caliscope.gui.theme import Colors
+from caliscope.gui.theme import Style, apply_style
 
 
 class LinkLabel(QLabel):
@@ -17,23 +17,10 @@ class LinkLabel(QLabel):
         super().__init__(parent)
         self._font_size_px = font_size_px
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._set_underline(False)
-
-    def _set_underline(self, underline: bool) -> None:
-        decoration = "underline" if underline else "none"
-        self.setStyleSheet(
-            f"color: {Colors.PRIMARY}; font-size: {self._font_size_px}px; text-decoration: {decoration};"
-        )
-
-    def enterEvent(self, event) -> None:  # type: ignore[override]
-        self._set_underline(True)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # type: ignore[override]
-        self._set_underline(False)
-        super().leaveEvent(event)
+        apply_style(self, Style.LINK_TEXT)
+        self.setStyleSheet(f"font-size: {self._font_size_px}px;")
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
-        if event.button() == Qt.MouseButton.LeftButton:
+        if self.isEnabled() and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
         super().mousePressEvent(event)

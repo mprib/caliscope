@@ -8,31 +8,28 @@ tab, where extraction runs.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from PySide6.QtCore import QByteArray, Qt, Signal
+from PySide6.QtCore import QByteArray, Qt, Signal, Slot
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from caliscope.core.workflow_status import StepStatus
+from caliscope.gui.icons import load_tinted_svg_bytes
 from caliscope.gui.presenters.extrinsic_calibration_presenter import CalibrationStepData
 from caliscope.gui.tab_names import TabName
-from caliscope.gui.theme import Colors
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens, get_theme_manager
 from caliscope.gui.widgets.link_label import LinkLabel
 
-_ICONS_DIR = Path(__file__).parent.parent / "icons"
 
-_STATUS_ICON = {
-    StepStatus.COMPLETE: ("status-complete.svg", Colors.SUCCESS),
-    StepStatus.INCOMPLETE: ("status-incomplete.svg", Colors.WARNING),
-    StepStatus.AVAILABLE: ("status-available.svg", Colors.PRIMARY),
-    StepStatus.NOT_STARTED: ("status-not-started.svg", Colors.TEXT_MUTED),
-}
-
-
-def _load_colored_svg(icon: QSvgWidget, filename: str, color: str) -> None:
-    svg_content = (_ICONS_DIR / filename).read_text()
-    icon.load(QByteArray(svg_content.replace("currentColor", color).encode()))
+def _status_icon_spec(status: StepStatus, tokens: ThemeTokens) -> tuple[str, str]:
+    match status:
+        case StepStatus.COMPLETE:
+            return ("status-complete.svg", tokens.success)
+        case StepStatus.INCOMPLETE:
+            return ("status-incomplete.svg", tokens.warning)
+        case StepStatus.AVAILABLE:
+            return ("status-available.svg", tokens.primary)
+        case StepStatus.NOT_STARTED:
+            return ("status-not-started.svg", tokens.text_muted)
 
 
 class _StepCell(QWidget):
@@ -42,6 +39,7 @@ class _StepCell(QWidget):
 
     def __init__(self, name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._status: StepStatus | None = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -56,11 +54,12 @@ class _StepCell(QWidget):
         text_layout.setSpacing(0)
 
         self._name_label = QLabel(name)
-        self._name_label.setStyleSheet(f"font-weight: bold; color: {Colors.TEXT_PRIMARY}; font-size: 11px;")
+        self._name_label.setStyleSheet("font-weight: bold; font-size: 11px;")
         text_layout.addWidget(self._name_label)
 
         self._detail_label = QLabel()
-        self._detail_label.setStyleSheet(f"color: {Colors.TEXT_MUTED}; font-size: 10px;")
+        apply_style(self._detail_label, Style.MUTED_TEXT)
+        self._detail_label.setStyleSheet("font-size: 10px;")
         text_layout.addWidget(self._detail_label)
 
         self._detail_link = LinkLabel()
@@ -71,8 +70,8 @@ class _StepCell(QWidget):
         layout.addLayout(text_layout)
 
     def set_status(self, status: StepStatus, detail: str, *, as_link: bool = False) -> None:
-        filename, color = _STATUS_ICON[status]
-        _load_colored_svg(self._icon, filename, color)
+        self._status = status
+        self.refresh_theme(current_tokens())
 
         if as_link:
             self._detail_label.hide()
@@ -82,6 +81,12 @@ class _StepCell(QWidget):
             self._detail_link.hide()
             self._detail_label.setText(detail)
             self._detail_label.show()
+
+    def refresh_theme(self, tokens: ThemeTokens) -> None:
+        if self._status is None:
+            return
+        filename, color = _status_icon_spec(self._status, tokens)
+        self._icon.load(QByteArray(load_tinted_svg_bytes(filename, color)))
 
 
 class CalibrationStepStrip(QWidget):
@@ -97,6 +102,9 @@ class CalibrationStepStrip(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._setup_ui()
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _setup_ui(self) -> None:
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -122,8 +130,14 @@ class CalibrationStepStrip(QWidget):
 
     def _make_separator(self) -> QLabel:
         separator = QLabel("▸")
-        separator.setStyleSheet(f"color: {Colors.TEXT_MUTED};")
+        apply_style(separator, Style.MUTED_TEXT)
         return separator
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        self._extract_cell.refresh_theme(tokens)
+        self._calibrate_cell.refresh_theme(tokens)
+        self._origin_cell.refresh_theme(tokens)
 
     def set_data(self, data: CalibrationStepData) -> None:
         """Update all three step cells from presenter-computed status data."""

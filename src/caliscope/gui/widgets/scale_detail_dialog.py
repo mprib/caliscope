@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QDialog, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from caliscope.core.scale_accuracy import VolumetricScaleReport
-from caliscope.gui.theme import Colors
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens
 
 
 class ScaleDetailChartWidget(QWidget):
@@ -77,16 +77,17 @@ class ScaleDetailChartWidget(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: ARG002
         """Draw the chart with axes, gridlines, and data."""
+        tokens = current_tokens()
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
             # Background
-            painter.fillRect(self.rect(), QColor(Colors.SURFACE_DARK))
+            painter.fillRect(self.rect(), QColor(tokens.chart_bg))
 
             # Show placeholder if no data
             if not self._position_data:
-                self._draw_placeholder(painter)
+                self._draw_placeholder(painter, tokens)
                 return
 
             # Calculate chart area (reserve space for axes)
@@ -102,22 +103,22 @@ class ScaleDetailChartWidget(QWidget):
                 return
 
             # Draw gridlines first (behind data)
-            self._draw_gridlines(painter, margin_left, margin_top, chart_width, chart_height)
+            self._draw_gridlines(painter, margin_left, margin_top, chart_width, chart_height, tokens)
 
             # Draw filled area chart
-            self._draw_chart(painter, margin_left, margin_top, chart_width, chart_height)
+            self._draw_chart(painter, margin_left, margin_top, chart_width, chart_height, tokens)
 
             # Draw cursor
-            self._draw_cursor(painter, margin_left, margin_top, chart_width, chart_height)
+            self._draw_cursor(painter, margin_left, margin_top, chart_width, chart_height, tokens)
 
             # Draw axes last (on top)
-            self._draw_axes(painter, margin_left, margin_top, chart_width, chart_height)
+            self._draw_axes(painter, margin_left, margin_top, chart_width, chart_height, tokens)
         finally:
             painter.end()
 
-    def _draw_placeholder(self, painter: QPainter) -> None:
+    def _draw_placeholder(self, painter: QPainter, tokens: ThemeTokens) -> None:
         """Draw placeholder text when no data available."""
-        painter.setPen(QColor(Colors.TEXT_MUTED))
+        painter.setPen(QColor(tokens.text_muted))
         font = QFont()
         font.setItalic(True)
         painter.setFont(font)
@@ -127,12 +128,14 @@ class ScaleDetailChartWidget(QWidget):
             "Set origin to compute scale accuracy",
         )
 
-    def _draw_axes(self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int) -> None:
+    def _draw_axes(
+        self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int, tokens: ThemeTokens
+    ) -> None:
         """Draw axis labels and tick marks."""
         if not self._position_data:
             return
 
-        painter.setPen(QColor(Colors.TEXT_SECONDARY))
+        painter.setPen(QColor(tokens.chart_axis))
         font = QFont()
         font.setPointSize(10)
         painter.setFont(font)
@@ -168,12 +171,14 @@ class ScaleDetailChartWidget(QWidget):
                 text = f"{value:.1f}"
                 painter.drawText(5, int(y - 8), 40, 16, Qt.AlignmentFlag.AlignRight, text)
 
-    def _draw_gridlines(self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int) -> None:
+    def _draw_gridlines(
+        self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int, tokens: ThemeTokens
+    ) -> None:
         """Draw horizontal and vertical gridlines."""
         if not self._position_data:
             return
 
-        pen = QPen(QColor(Colors.BORDER_SUBTLE), 1, Qt.PenStyle.DashLine)
+        pen = QPen(QColor(tokens.chart_grid), 1, Qt.PenStyle.DashLine)
         painter.setPen(pen)
 
         # Horizontal gridlines (5 lines)
@@ -192,7 +197,9 @@ class ScaleDetailChartWidget(QWidget):
                 x = x_offset + (i / n_v_lines) * width
                 painter.drawLine(int(x), y_offset, int(x), y_offset + height)
 
-    def _draw_chart(self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int) -> None:
+    def _draw_chart(
+        self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int, tokens: ThemeTokens
+    ) -> None:
         """Draw the filled area chart with gaps for positions missing data."""
         if not self._position_data:
             return
@@ -200,7 +207,7 @@ class ScaleDetailChartWidget(QWidget):
         max_position = self._max_position()
         if max_position == 0:
             # Single position - draw a dot
-            self._draw_single_point(painter, x_offset, y_offset, width, height)
+            self._draw_single_point(painter, x_offset, y_offset, width, height, tokens)
             return
 
         max_val = max(self._position_data.values())
@@ -233,7 +240,7 @@ class ScaleDetailChartWidget(QWidget):
             segments.append(current_segment)
 
         # Draw each segment as a filled polygon
-        primary_color = QColor(Colors.PRIMARY)
+        primary_color = QColor(tokens.primary)
         fill_color = QColor(primary_color)
         fill_color.setAlpha(64)  # 25% opacity
 
@@ -254,7 +261,9 @@ class ScaleDetailChartWidget(QWidget):
             polygon = QPolygonF([QPointF(x, y) for x, y in points])
             painter.drawPolygon(polygon)
 
-    def _draw_single_point(self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int) -> None:
+    def _draw_single_point(
+        self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int, tokens: ThemeTokens
+    ) -> None:
         """Draw a single dot when the slider domain has only one position."""
         if not self._position_data:
             return
@@ -265,12 +274,14 @@ class ScaleDetailChartWidget(QWidget):
         x = x_offset + width / 2  # Center horizontally
         y = y_offset + height - (value / max_val) * height
 
-        primary_color = QColor(Colors.PRIMARY)
+        primary_color = QColor(tokens.primary)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(primary_color)
         painter.drawEllipse(int(x - 4), int(y - 4), 8, 8)
 
-    def _draw_cursor(self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int) -> None:
+    def _draw_cursor(
+        self, painter: QPainter, x_offset: int, y_offset: int, width: int, height: int, tokens: ThemeTokens
+    ) -> None:
         """Draw vertical dashed line at current slider position."""
         max_position = self._max_position()
 
@@ -282,8 +293,7 @@ class ScaleDetailChartWidget(QWidget):
         else:
             x = x_offset + self._cursor_position / max_position * width
 
-        # Draw white dashed line
-        pen = QPen(Qt.GlobalColor.white, 1, Qt.PenStyle.DashLine)
+        pen = QPen(QColor(tokens.chart_cursor), 1, Qt.PenStyle.DashLine)
         painter.setPen(pen)
         painter.drawLine(int(x), y_offset, int(x), y_offset + height)
 
@@ -375,7 +385,8 @@ class ScaleDetailDialog(QDialog):
         # Stats summary
         self._stats_label = QLabel()
         self._stats_label.setWordWrap(True)
-        self._stats_label.setStyleSheet(f"color: {Colors.TEXT_SECONDARY}; font-size: 11px;")
+        apply_style(self._stats_label, Style.SECONDARY_TEXT)
+        self._stats_label.setStyleSheet("font-size: 11px;")
         layout.addWidget(self._stats_label)
 
     def set_data(self, report: VolumetricScaleReport, valid_sync_indices: np.ndarray) -> None:

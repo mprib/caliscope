@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from caliscope.gui.theme import ThemeTokens, current_tokens, get_theme_manager
 from caliscope.task_manager.task_manager import TaskManager
 from caliscope.trackers.model_card import ModelCard
 
@@ -50,11 +51,15 @@ class ModelDownloadDialog(QDialog):
         self._models_dir = models_dir
         self._task_manager = task_manager
         self._task_handle = None
+        self._info_labels: list[QLabel] = []
 
         self.setWindowTitle("Model Download Required")
         self.setModal(True)
         self.setMinimumWidth(520)
         self._setup_ui()
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _setup_ui(self) -> None:
         """Build the dialog layout."""
@@ -94,21 +99,13 @@ class ModelDownloadDialog(QDialog):
         layout.setSpacing(12)
 
         # Per file: name, upstream source, size, and license (where available)
-        for source in self._downloads:
-            lines = [f"<b>{source.name}</b>"]
-            if source.source_url is not None:
-                lines.append(f"Downloaded from: {source.source_url}")
-            if source.file_size_mb is not None:
-                lines.append(f"File size: ~{source.file_size_mb:.0f} MB")
-            if source.license_info is not None:
-                license_text = f"License: {source.license_info}"
-                if source.license_url:
-                    license_text += f' (<a href="{source.license_url}">view full license</a>)'
-                lines.append(license_text)
-            info_label = QLabel("<br>".join(lines))
+        for _source in self._downloads:
+            info_label = QLabel()
             info_label.setWordWrap(True)
             info_label.setOpenExternalLinks(True)
+            self._info_labels.append(info_label)
             layout.addWidget(info_label)
+        self._refresh_info_labels(current_tokens())
 
         layout.addSpacing(8)
 
@@ -140,6 +137,27 @@ class ModelDownloadDialog(QDialog):
         layout.addLayout(button_layout)
 
         return widget
+
+    def _refresh_info_labels(self, tokens: ThemeTokens) -> None:
+        """Render per-source HTML labels using the active theme's link color."""
+        for label, source in zip(self._info_labels, self._downloads, strict=True):
+            lines = [f"<b>{source.name}</b>"]
+            if source.source_url is not None:
+                lines.append(f"Downloaded from: {source.source_url}")
+            if source.file_size_mb is not None:
+                lines.append(f"File size: ~{source.file_size_mb:.0f} MB")
+            if source.license_info is not None:
+                license_text = f"License: {source.license_info}"
+                if source.license_url:
+                    license_text += (
+                        f' (<a href="{source.license_url}" style="color: {tokens.accent_text};">view full license</a>)'
+                    )
+                lines.append(license_text)
+            label.setText("<br>".join(lines))
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        self._refresh_info_labels(tokens)
 
     def _create_download_widget(self) -> QWidget:
         """Create Phase 2 download progress controls."""

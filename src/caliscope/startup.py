@@ -30,6 +30,7 @@ def initialize_app():
             default_settings = {
                 "recent_projects": [],
                 "last_project_parent": str(user_home),
+                "theme": "system",
             }
 
             with open(APP_SETTINGS_PATH, "w") as f:

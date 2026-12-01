@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QWidget
 
 from caliscope.core.workflow_status import WorkspaceIssue
-from caliscope.gui.theme import Colors
+from caliscope.gui.theme import Style, apply_style
 
 
 class WorkspaceIssueLabel(QLabel):
@@ -17,7 +17,7 @@ class WorkspaceIssueLabel(QLabel):
         self.setObjectName("workspaceIssueLabel")
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setWordWrap(True)
-        self.setStyleSheet(f"color: {Colors.WARNING};")
+        apply_style(self, Style.WARNING_TEXT)
         self.hide()
 
     def set_issues(self, issues: Iterable[WorkspaceIssue], empty_text: str = "") -> None:

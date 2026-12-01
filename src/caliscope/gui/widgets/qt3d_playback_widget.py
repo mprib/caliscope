@@ -15,8 +15,8 @@ import math
 from typing import cast
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QHideEvent, QIcon, QMouseEvent, QVector3D, QWheelEvent
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QHideEvent, QMouseEvent, QVector3D, QWheelEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -29,7 +29,7 @@ from PySide6.Qt3DCore import Qt3DCore
 from PySide6.Qt3DExtras import Qt3DExtras
 from PySide6.Qt3DRender import Qt3DRender
 
-from caliscope.gui import ICONS_DIR
+from caliscope.gui.icons import load_tinted_icon
 from caliscope.gui.qt3d.primitives import (
     SphereCloud,
     build_floor_grid,
@@ -39,6 +39,7 @@ from caliscope.gui.qt3d.primitives import (
     numpy_to_qbytearray,
 )
 from caliscope.gui.qt3d.terrain_camera import TerrainCameraController
+from caliscope.gui.theme import ThemeTokens, current_tokens, get_theme_manager
 from caliscope.gui.view_models.playback_view_model import PlaybackViewModel
 
 logger = logging.getLogger(__name__)
@@ -73,11 +74,6 @@ def opengl_available() -> bool:
 # Default sphere radius in meters (12mm). Used as the 1.0x baseline
 # for the sphere size slider.
 _DEFAULT_SPHERE_RADIUS = 0.012
-
-
-def _icon(name: str) -> QIcon:
-    """Load SVG icon from gui/icons directory."""
-    return QIcon(str(ICONS_DIR / f"{name}.svg"))
 
 
 class Qt3DPlaybackWidget(QWidget):
@@ -138,6 +134,11 @@ class Qt3DPlaybackWidget(QWidget):
         # dynamic point cloud or each other.
         self._camera_container: Qt3DCore.QEntity | None = None
         self._grid_container: Qt3DCore.QEntity | None = None
+        self._camera_face_mat: Qt3DExtras.QPhongMaterial | None = None
+        self._camera_edge_mat: Qt3DExtras.QPhongMaterial | None = None
+        self._grid_regular_mat: Qt3DExtras.QPhongMaterial | None = None
+        self._grid_axis_mat: Qt3DExtras.QPhongMaterial | None = None
+        self._wire_mat: Qt3DExtras.QPhongMaterial | None = None
 
         # Prevent shiboken6 GC of Qt3D entities still referenced by the C++ scene graph.
         # Shiboken destroys C++ objects when Python wrappers lose all references, even
@@ -159,9 +160,17 @@ class Qt3DPlaybackWidget(QWidget):
         self._grid_rebuild_timer.setInterval(50)
         self._grid_rebuild_timer.timeout.connect(self._create_grid_geometry)
 
-        # Cache icons for play/pause toggle
-        self._play_icon = _icon("play")
-        self._pause_icon = _icon("pause")
+        # Cache icons for play/pause/loop buttons
+        tokens = current_tokens()
+        self._play_icon = load_tinted_icon(
+            "play.svg", tokens.text_primary, size=18, disabled_color=tokens.text_disabled
+        )
+        self._pause_icon = load_tinted_icon(
+            "pause.svg", tokens.text_primary, size=18, disabled_color=tokens.text_disabled
+        )
+        self._repeat_icon = load_tinted_icon(
+            "repeat.svg", tokens.text_primary, size=18, disabled_color=tokens.text_disabled
+        )
 
         # Timer for animation
         self.playback_timer = QTimer(self)
@@ -174,7 +183,7 @@ class Qt3DPlaybackWidget(QWidget):
 
         # --- Qt3DWindow ---
         self._view = Qt3DExtras.Qt3DWindow()
-        self._view.defaultFrameGraph().setClearColor(QColor(25, 25, 25))
+        self._view.defaultFrameGraph().setClearColor(QColor(tokens.viewport_bg))
 
         # Forward mouse/wheel events from the Qt3DWindow to our terrain controller.
         # Qt3DWindow is a QWindow (not a QWidget), so we install a filter on it.
@@ -191,6 +200,10 @@ class Qt3DPlaybackWidget(QWidget):
         self._appearance_bar = self._create_appearance_controls()
         main_layout.addWidget(self._playback_bar)
         main_layout.addWidget(self._appearance_bar)
+
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
         # --- Scene setup ---
         # Root entity is created once and set once. setRootEntity() is a one-shot
@@ -396,26 +409,32 @@ class Qt3DPlaybackWidget(QWidget):
             self._camera_scale,
             f"{len(camera_geom['vertices'])} verts" if camera_geom else "None",
         )
+        tokens = current_tokens()
         if camera_geom is not None:
             vertices = camera_geom["vertices"].astype(np.float32)
 
-            # Solid faces (dark green, double-sided)
+            # Solid faces (double-sided)
             face_entity = create_double_sided_mesh(
                 vertices,
                 camera_geom["triangles"].flatten().astype(np.uint32),
-                QColor(60, 180, 60),
+                QColor(tokens.viewport_camera_face),
                 self._camera_container,
             )
             self._retained_entities.append(face_entity)
+            self._camera_face_mat = face_entity.findChild(Qt3DExtras.QPhongMaterial)
 
-            # Bright edge wireframe
+            # Edge wireframe
             edge_entity, _ = create_line_entity(
                 vertices,
                 camera_geom["edges"].flatten().astype(np.uint32),
-                QColor(120, 255, 120),
+                QColor(tokens.viewport_camera_edge),
                 self._camera_container,
             )
             self._retained_entities.append(edge_entity)
+            self._camera_edge_mat = edge_entity.findChild(Qt3DExtras.QPhongMaterial)
+        else:
+            self._camera_face_mat = None
+            self._camera_edge_mat = None
 
     def _create_grid_geometry(self) -> None:
         """Build floor grid entities under a fresh container.
@@ -430,16 +449,28 @@ class Qt3DPlaybackWidget(QWidget):
         self._grid_container = Qt3DCore.QEntity(self._scene)
         self._retained_entities.append(self._grid_container)
 
+        tokens = current_tokens()
         grid_size = self._default_grid_size * self._grid_size_multiplier
-        grid_entities = build_floor_grid(self._grid_container, size=grid_size)
+        grid_entities = build_floor_grid(
+            self._grid_container,
+            size=grid_size,
+            color=QColor(tokens.viewport_grid),
+            axis_color=QColor(tokens.viewport_grid_axis),
+        )
         self._retained_entities.extend(grid_entities)
+        self._grid_regular_mat = (
+            grid_entities[0].findChild(Qt3DExtras.QPhongMaterial) if len(grid_entities) >= 1 else None
+        )
+        self._grid_axis_mat = grid_entities[1].findChild(Qt3DExtras.QPhongMaterial) if len(grid_entities) >= 2 else None
 
     def _create_dynamic_geometry(self) -> None:
         """Create sphere cloud and wireframe line entity for per-frame updates."""
         if self.view_model.n_points == 0:
             logger.info("Camera-only mode: skipping dynamic geometry")
+            self._wire_mat = None
             return
 
+        tokens = current_tokens()
         frame_geom = self.view_model.get_frame_geometry(self.sync_index)
         lines = self.view_model.get_static_wireframe_data()
 
@@ -447,7 +478,7 @@ class Qt3DPlaybackWidget(QWidget):
         assert self._scene is not None
         self._sphere_cloud = SphereCloud(
             n_points=self.view_model.n_points,
-            color=QColor(240, 240, 240),
+            color=QColor(tokens.viewport_point),
             parent=self._scene,
             sphere_radius=_DEFAULT_SPHERE_RADIUS * self._sphere_size_multiplier,
         )
@@ -460,13 +491,15 @@ class Qt3DPlaybackWidget(QWidget):
             self._wire_entity, self._wire_buffer = create_line_entity(
                 frame_geom.points,
                 wire_indices,
-                QColor(140, 210, 255),
+                QColor(tokens.viewport_wireframe),
                 self._scene,
             )
             self._retained_entities.append(self._wire_entity)  # retain for shiboken GC safety
+            self._wire_mat = self._wire_entity.findChild(Qt3DExtras.QPhongMaterial)
         else:
             self._wire_entity = None
             self._wire_buffer = None
+            self._wire_mat = None
 
     # -------------------------------------------------------------------------
     # Per-frame update
@@ -516,7 +549,7 @@ class Qt3DPlaybackWidget(QWidget):
 
         # Loop toggle button
         self.loop_button = QPushButton(self)
-        self.loop_button.setIcon(_icon("repeat"))
+        self.loop_button.setIcon(self._repeat_icon)
         self.loop_button.setCheckable(True)
         self.loop_button.setChecked(True)
         self.loop_button.clicked.connect(self._toggle_loop)
@@ -798,6 +831,36 @@ class Qt3DPlaybackWidget(QWidget):
     def _toggle_loop(self, checked: bool) -> None:
         self.loop_enabled = checked
         self.loop_button.setChecked(checked)
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Re-tint playback icons and 3D viewport colors via batched property updates."""
+        self._play_icon = load_tinted_icon(
+            "play.svg", tokens.text_primary, size=18, disabled_color=tokens.text_disabled
+        )
+        self._pause_icon = load_tinted_icon(
+            "pause.svg", tokens.text_primary, size=18, disabled_color=tokens.text_disabled
+        )
+        self._repeat_icon = load_tinted_icon(
+            "repeat.svg", tokens.text_primary, size=18, disabled_color=tokens.text_disabled
+        )
+        self.play_button.setIcon(self._pause_icon if self.is_playing else self._play_icon)
+        self.loop_button.setIcon(self._repeat_icon)
+
+        # Batched property updates only — no entity creation/deletion or graph mutation
+        self._view.defaultFrameGraph().setClearColor(QColor(tokens.viewport_bg))
+        if self._camera_face_mat is not None:
+            self._camera_face_mat.setAmbient(QColor(tokens.viewport_camera_face))
+        if self._camera_edge_mat is not None:
+            self._camera_edge_mat.setAmbient(QColor(tokens.viewport_camera_edge))
+        if self._grid_regular_mat is not None:
+            self._grid_regular_mat.setAmbient(QColor(tokens.viewport_grid))
+        if self._grid_axis_mat is not None:
+            self._grid_axis_mat.setAmbient(QColor(tokens.viewport_grid_axis))
+        if self._sphere_cloud is not None:
+            self._sphere_cloud.set_color(QColor(tokens.viewport_point))
+        if self._wire_mat is not None:
+            self._wire_mat.setAmbient(QColor(tokens.viewport_wireframe))
 
     def _on_speed_changed(self, value: int) -> None:
         self.speed_multiplier = value / 10.0

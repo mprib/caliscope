@@ -18,6 +18,7 @@ import pytest
 from caliscope import __root__
 from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.core.point_data import ImagePoints
+from caliscope.core.workspace_paths import VideoSet
 from caliscope.core.process_synchronized_recording import get_initial_thumbnails
 from caliscope.gui.presenters.multi_camera_processing_presenter import (
     MultiCameraProcessingPresenter,
@@ -65,8 +66,8 @@ def presenter(fake_task_manager, workspace):
 
 
 @pytest.fixture
-def ready_presenter(presenter, minimal_cameras, recording_dir):
-    presenter.set_recording_dir(recording_dir)
+def ready_presenter(presenter, minimal_cameras):
+    presenter.set_extrinsic_source()
     presenter.set_cameras(minimal_cameras)
     return presenter
 
@@ -156,9 +157,9 @@ class TestThumbnailLoading:
 
         reader_threads = []
 
-        def recording_reader(recording_dir, cameras):
+        def recording_reader(video_paths, cameras):
             reader_threads.append(threading.current_thread())
-            return get_initial_thumbnails(recording_dir, cameras)
+            return get_initial_thumbnails(video_paths, cameras)
 
         monkeypatch.setattr(module, "get_initial_thumbnails", recording_reader)
         task_manager = TaskManager()
@@ -168,7 +169,7 @@ class TestThumbnailLoading:
             workspace_guide=WorkspaceGuide(workspace),
         )
 
-        presenter.set_recording_dir(recording_dir)
+        presenter.set_extrinsic_source()
         presenter.set_cameras(real_cameras)
 
         qtbot.waitUntil(lambda: len(presenter.thumbnails) == len(real_cameras), timeout=10000)
@@ -177,11 +178,9 @@ class TestThumbnailLoading:
         assert all(isinstance(frame, np.ndarray) for frame in presenter.thumbnails.values())
         task_manager.shutdown()
 
-    def test_thumbnails_for_a_replaced_camera_set_are_ignored(
-        self, presenter, recording_dir, real_cameras, fake_task_manager, qapp
-    ):
+    def test_thumbnails_for_a_replaced_camera_set_are_ignored(self, presenter, real_cameras, fake_task_manager, qapp):
         """A thumbnail load that finishes after the camera set changed does not publish."""
-        presenter.set_recording_dir(recording_dir)
+        presenter.set_extrinsic_source()
         presenter.set_cameras(real_cameras)
         presenter.set_cameras({0: real_cameras[0]})
         stale, current = fake_task_manager.handles("Load thumbnails")[-2:]
@@ -196,12 +195,13 @@ class TestThumbnailLoading:
 
 
 class TestLifecycle:
-    def test_config_locked_during_processing(self, ready_presenter, recording_dir):
+    def test_config_locked_during_processing(self, ready_presenter):
         """Configuration cannot be changed while processing is active."""
+        original_video_set = ready_presenter.video_set
         ready_presenter.start_processing()
 
-        ready_presenter.set_recording_dir(Path("/other/path"))
+        ready_presenter.set_video_source(VideoSet(videos={99: Path("/other/cam_99.mp4")}))
         ready_presenter.set_cameras({99: CameraData(cam_id=99, size=(320, 240))})
 
-        assert ready_presenter.recording_dir == recording_dir
+        assert ready_presenter.video_set == original_video_set
         assert 0 in ready_presenter.cameras

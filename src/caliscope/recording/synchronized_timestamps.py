@@ -16,6 +16,7 @@ from typing import Self
 
 import pandas as pd
 
+from caliscope.core.workspace_paths import VideoSet
 from caliscope.recording.frame_timestamps import FrameTimestamps
 from caliscope.recording.video_utils import read_video_properties
 
@@ -363,15 +364,13 @@ class SynchronizedTimestamps:
 
     @classmethod
     def from_videos(cls, recording_dir: Path, cam_ids: Sequence[int]) -> Self:
-        """Infer timestamps from video metadata.
+        """Infer timestamps from video metadata purely in memory.
 
         Requires cam_ids because there is no CSV to discover them from.
         Validates that frame counts and FPS are compatible across cameras.
-        Persists the result as inferred_timestamps.csv (write-only audit trail,
-        never read back as input).
 
-        from_videos() is for the GUI's directory-based workflow;
-        from_video_paths() is for the scripting API where callers pass explicit paths.
+        from_videos() is for directory-based callers;
+        from_video_paths() / from_video_set() accept explicit per-camera paths.
 
         Raises:
             ValueError: If no cam_ids given, no video found, or frame count is 0.
@@ -386,21 +385,31 @@ class SynchronizedTimestamps:
                 raise ValueError(f"Video file not found: {video_path}")
             video_paths[cam_id] = video_path
 
-        result = cls.from_video_paths(video_paths)
+        return cls.from_video_paths(video_paths)
 
-        # Persist as write-only audit trail (only for directory-based workflow)
-        inferred_path = recording_dir / "inferred_timestamps.csv"
-        result.to_csv(inferred_path)
+    @classmethod
+    def from_video_set(cls, video_set: VideoSet, cam_ids: Sequence[int]) -> Self:
+        """Load timestamps from a resolved VideoSet (CSV if present, else in-memory inference)."""
+        if video_set.timestamps is not None:
+            logger.debug(f"Loading timestamps from CSV: {video_set.timestamps}")
+            return cls.from_csv_path(video_set.timestamps)
 
-        return result
+        if not cam_ids:
+            raise ValueError("No cam_ids provided -- cannot infer timestamps")
+
+        video_paths: dict[int, Path] = {}
+        for cam_id in cam_ids:
+            video_path = video_set.videos.get(cam_id)
+            if video_path is None or not video_path.exists():
+                raise ValueError(f"Video file not found for cam_{cam_id}: {video_path}")
+            video_paths[cam_id] = video_path
+
+        logger.info("No timestamps.csv provided, inferring timestamps from videos in memory")
+        return cls.from_video_paths(video_paths)
 
     @classmethod
     def load(cls, recording_dir: Path, cam_ids: Sequence[int]) -> Self:
-        """Smart factory: uses timestamps.csv if available, else infers from videos.
-
-        This is what the presenter calls. Raises ValueError if inference fails
-        (e.g., incompatible frame counts or FPS).
-        """
+        """Smart factory: uses timestamps.csv if available, else infers from videos in memory."""
         csv_path = recording_dir / "timestamps.csv"
         if csv_path.exists():
             logger.debug(f"Loading timestamps from CSV: {csv_path}")

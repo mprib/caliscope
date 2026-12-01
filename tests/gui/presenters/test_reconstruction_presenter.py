@@ -155,9 +155,10 @@ class TestStateComputation:
         """Existing output remains complete even if its source recording degrades."""
         presenter.select_recording("recording_1")
         presenter.select_tracker(registered_tracker)
-        output_dir = recording / registered_tracker
-        output_dir.mkdir(parents=True, exist_ok=True)
-        (output_dir / f"xyz_{registered_tracker}.csv").touch()
+        output_path = presenter.xyz_output_path
+        assert output_path is not None
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.touch()
         (recording / "cam_2.mp4").unlink()
 
         assert presenter.state == ReconstructionState.COMPLETE
@@ -168,7 +169,9 @@ class TestStateComputation:
     ):
         handle = submit_reconstruction()
         fake_task_manager.start(handle)
-        (recording / registered_tracker / f"xyz_{registered_tracker}.csv").touch()
+        output_path = presenter.xyz_output_path
+        assert output_path is not None
+        output_path.touch()
 
         assert presenter.state == ReconstructionState.RECONSTRUCTING
 
@@ -192,12 +195,14 @@ class TestTaskSignals:
         assert progress == [(40, "Stage 1: 50% - Detecting 2D landmarks")]
         assert presenter.state == ReconstructionState.RECONSTRUCTING
 
-        tracker_dir = recording / registered_tracker
-        (tracker_dir / f"xyz_{registered_tracker}.csv").touch()
+        output_path = presenter.xyz_output_path
+        assert output_path is not None
+        tracker_dir = output_path.parent
+        output_path.touch()
         fake_task_manager.complete(handle, tracker_dir)
         qapp.processEvents()
 
-        assert completed == [tracker_dir / f"xyz_{registered_tracker}.csv"]
+        assert completed == [output_path]
         assert presenter.state == ReconstructionState.COMPLETE
 
 
@@ -443,7 +448,7 @@ class TestStartReconstruction:
         load_timestamps = MagicMock()
         create_tracker = MagicMock()
         monkeypatch.setattr(
-            "caliscope.gui.presenters.reconstruction_presenter.SynchronizedTimestamps.load",
+            "caliscope.gui.presenters.reconstruction_presenter.SynchronizedTimestamps.from_video_set",
             load_timestamps,
         )
         monkeypatch.setattr(tracker_registry, "create", create_tracker)
@@ -458,7 +463,8 @@ class TestStartReconstruction:
 
         load_timestamps.assert_not_called()
         create_tracker.assert_not_called()
-        assert not (recording / registered_tracker).exists()
+        assert presenter.xyz_output_path is not None
+        assert not presenter.xyz_output_path.parent.exists()
         assert fake_task_manager.handles("reconstruction") == []
         assert starts == []
 
@@ -481,7 +487,7 @@ class TestStartReconstruction:
         load_timestamps = MagicMock(side_effect=ValueError("Timestamp data is incompatible"))
         create_tracker = MagicMock()
         monkeypatch.setattr(
-            "caliscope.gui.presenters.reconstruction_presenter.SynchronizedTimestamps.load",
+            "caliscope.gui.presenters.reconstruction_presenter.SynchronizedTimestamps.from_video_set",
             load_timestamps,
         )
         monkeypatch.setattr(tracker_registry, "create", create_tracker)
@@ -494,7 +500,8 @@ class TestStartReconstruction:
 
         load_timestamps.assert_called_once()
         create_tracker.assert_not_called()
-        assert not (recording / registered_tracker).exists()
+        assert presenter.xyz_output_path is not None
+        assert not presenter.xyz_output_path.parent.exists()
         assert fake_task_manager.handles("reconstruction") == []
 
     def test_repeated_start_does_not_submit_while_first_task_is_pending(

@@ -19,10 +19,11 @@ def test_streamer():
     charuco_tracker = CharucoTracker(charuco)
 
     streamer = create_streamer(
-        video_directory=recording_directory,
+        video_path=recording_directory / "cam_1.mp4",
         cam_id=1,
         tracker=charuco_tracker,
         fps_target=6,
+        timestamps_path=recording_directory / "timestamps.csv",
     )
     frame_q = Queue()
     streamer.subscribe(frame_q)

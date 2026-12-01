@@ -102,7 +102,7 @@ def test_reconstruction_folder_links_follow_selected_recording_and_results(
         qtbot.waitUntil(lambda: presenter.selected_recording == "beta" and recording_link.folder == recordings / "beta")
         output_path = presenter.xyz_output_path
         assert output_path is not None
-        output_path.parent.mkdir()
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.touch()
         presenter.refresh_from_workspace()
         qtbot.waitUntil(lambda: results_link.isVisible() and results_link.folder == output_path.parent)

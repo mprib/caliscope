@@ -163,6 +163,7 @@ def test_reconstruction_tab_only_requires_capture_volume_bundle(
     coordinator: WorkspaceCoordinator,
 ):
     assert coordinator.workspace_guide.assess_recordings([]) == {}
+    coordinator.capture_volume_repository.camera_array_path.parent.mkdir(parents=True, exist_ok=True)
     coordinator.capture_volume_repository.camera_array_path.touch()
 
     assert coordinator.reconstruction_tab_enabled is True
@@ -259,3 +260,70 @@ def test_rotation_from_multi_camera_presenter_is_persisted(tmp_path: Path, qapp)
     assert coordinator.camera_repository.load().cameras[0].rotation_count == 1
     assert calibration_spy.count() == 1
     presenter.cleanup()
+
+
+def test_generated_outputs_never_write_into_read_only_input_dirs(tmp_path: Path, qapp):
+    """All generated artifacts live under outputs/, leaving input directories strictly read-only."""
+    import os
+    import shutil
+    import pandas as pd
+    from caliscope.core.point_data import ImagePoints
+    from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+
+    session_src = Path("tests/sessions/4_cam_recording/calibration/extrinsic")
+    intrinsic_dir = tmp_path / "calibration" / "intrinsic"
+    extrinsic_dir = tmp_path / "calibration" / "extrinsic"
+    recording_session = tmp_path / "recordings" / "walk_01"
+    for d in (intrinsic_dir, extrinsic_dir, recording_session):
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy(session_src / "cam_0.mp4", d / "cam_0.mp4")
+
+    before_trees = {
+        d: sorted(p.relative_to(d).as_posix() for p in d.rglob("*"))
+        for d in (intrinsic_dir, extrinsic_dir, recording_session)
+    }
+
+    try:
+        for d in (intrinsic_dir, extrinsic_dir, recording_session):
+            os.chmod(d, 0o555)
+
+        coordinator = WorkspaceCoordinator(tmp_path)
+        try:
+            # CaptureVolumeRepository must not eagerly mkdir on open
+            assert not coordinator.workspace_guide.capture_volume_dir.exists()
+
+            # Persist extrinsic image points -> goes under outputs/extrinsic/CHARUCO/
+            ip = ImagePoints(
+                pd.DataFrame(
+                    {
+                        "sync_index": [0],
+                        "cam_id": [0],
+                        "object_id": [0],
+                        "keypoint_id": [0],
+                        "img_loc_x": [10.0],
+                        "img_loc_y": [20.0],
+                    }
+                )
+            )
+            coordinator.persist_extrinsic_image_points(ip, "CHARUCO")
+            assert coordinator.workspace_guide.extrinsic_image_points_path("CHARUCO").exists()
+            assert (
+                coordinator.workspace_guide.outputs_dir
+                in coordinator.workspace_guide.extrinsic_image_points_path("CHARUCO").parents
+            )
+
+            # Pure in-memory timestamp inference writes nothing to recording_session
+            video_set = coordinator.workspace_guide.recording_video_set("walk_01")
+            synced = SynchronizedTimestamps.from_video_set(video_set, [0])
+            assert len(synced.sync_indices) > 0
+        finally:
+            coordinator.cleanup()
+
+        after_trees = {
+            d: sorted(p.relative_to(d).as_posix() for p in d.rglob("*"))
+            for d in (intrinsic_dir, extrinsic_dir, recording_session)
+        }
+        assert after_trees == before_trees
+    finally:
+        for d in (intrinsic_dir, extrinsic_dir, recording_session):
+            os.chmod(d, 0o755)

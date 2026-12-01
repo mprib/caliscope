@@ -44,14 +44,20 @@ def synced_timestamps():
     return SynchronizedTimestamps.from_csv(RECORDING_DIR)
 
 
+@pytest.fixture
+def video_paths(cameras):
+    """Explicit cam_id -> Path mapping for the test session."""
+    return {cam_id: RECORDING_DIR / f"cam_{cam_id}.mp4" for cam_id in cameras}
+
+
 class TestProcessSynchronizedRecording:
     """Tests for process_synchronized_recording function."""
 
-    def test_produces_image_points(self, cameras, tracker, synced_timestamps):
+    def test_produces_image_points(self, video_paths, cameras, tracker, synced_timestamps):
         """Verify function returns valid ImagePoints with tracked data."""
         # Process a small subset to keep test fast
         image_points = process_synchronized_recording(
-            RECORDING_DIR,
+            video_paths,
             cameras,
             tracker,
             synced_timestamps,
@@ -77,11 +83,11 @@ class TestProcessSynchronizedRecording:
         cam_ids_in_data = image_points.df["cam_id"].unique()
         assert len(cam_ids_in_data) > 1
 
-    def test_subsample_reduces_processed_frames(self, cameras, tracker, synced_timestamps):
+    def test_subsample_reduces_processed_frames(self, video_paths, cameras, tracker, synced_timestamps):
         """Verify subsample parameter reduces frames processed proportionally."""
         # Process every 50th frame (fast)
         all_50 = process_synchronized_recording(
-            RECORDING_DIR,
+            video_paths,
             cameras,
             tracker,
             synced_timestamps,
@@ -90,7 +96,7 @@ class TestProcessSynchronizedRecording:
 
         # Process every 100th frame (even faster)
         all_100 = process_synchronized_recording(
-            RECORDING_DIR,
+            video_paths,
             cameras,
             tracker,
             synced_timestamps,
@@ -105,7 +111,7 @@ class TestProcessSynchronizedRecording:
         assert syncs_50 >= syncs_100
         assert syncs_50 <= syncs_100 * 2 + 5  # Allow small margin
 
-    def test_progress_callback_invoked(self, cameras, tracker, synced_timestamps):
+    def test_progress_callback_invoked(self, video_paths, cameras, tracker, synced_timestamps):
         """Verify progress callback is called during processing."""
         progress_calls: list[tuple[int, int]] = []
 
@@ -113,7 +119,7 @@ class TestProcessSynchronizedRecording:
             progress_calls.append((current, total))
 
         process_synchronized_recording(
-            RECORDING_DIR,
+            video_paths,
             cameras,
             tracker,
             synced_timestamps,
@@ -135,7 +141,7 @@ class TestProcessSynchronizedRecording:
         last_current, last_total = progress_calls[-1]
         assert last_current == last_total
 
-    def test_frame_data_callback_invoked(self, cameras, tracker, synced_timestamps):
+    def test_frame_data_callback_invoked(self, video_paths, cameras, tracker, synced_timestamps):
         """Verify frame_data callback receives frame data for each sync index."""
         frame_data_calls: list[tuple[int, dict[int, FrameData]]] = []
 
@@ -143,7 +149,7 @@ class TestProcessSynchronizedRecording:
             frame_data_calls.append((sync_index, data))
 
         process_synchronized_recording(
-            RECORDING_DIR,
+            video_paths,
             cameras,
             tracker,
             synced_timestamps,
@@ -165,11 +171,17 @@ class TestProcessSynchronizedRecording:
                 assert frame_data.frame is not None
                 assert frame_data.frame.ndim in (2, 3)  # grayscale or BGR depending on tracker
 
+    def test_raises_when_requested_camera_video_is_missing(self, video_paths, cameras, tracker, synced_timestamps):
+        """Missing video for a requested camera fails explicitly instead of silently dropping it."""
+        incomplete = {cam_id: path for cam_id, path in video_paths.items() if cam_id != 0}
+        with pytest.raises(ValueError, match="camera 0"):
+            process_synchronized_recording(incomplete, cameras, tracker, synced_timestamps, subsample=100)
+
 
 class TestCancellation:
     """Tests for cancellation support."""
 
-    def test_cancellation_stops_processing(self, cameras, tracker, synced_timestamps):
+    def test_cancellation_stops_processing(self, video_paths, cameras, tracker, synced_timestamps):
         """Verify CancellationToken stops processing gracefully."""
         token = CancellationToken()
         frames_seen: list[int] = []
@@ -180,7 +192,7 @@ class TestCancellation:
                 token.cancel()
 
         process_synchronized_recording(
-            RECORDING_DIR,
+            video_paths,
             cameras,
             tracker,
             synced_timestamps,
@@ -196,9 +208,9 @@ class TestCancellation:
 class TestGetInitialThumbnails:
     """Tests for get_initial_thumbnails function."""
 
-    def test_returns_frame_for_each_camera(self, cameras):
+    def test_returns_frame_for_each_camera(self, video_paths, cameras):
         """Verify thumbnail extraction returns frame for each camera."""
-        thumbnails = get_initial_thumbnails(RECORDING_DIR, cameras)
+        thumbnails = get_initial_thumbnails(video_paths, cameras)
 
         # Should have thumbnails for all cameras with videos
         assert len(thumbnails) > 0

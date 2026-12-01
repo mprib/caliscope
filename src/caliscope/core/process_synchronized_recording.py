@@ -6,6 +6,7 @@ Uses batch synchronization from SynchronizedTimestamps -- no real-time streaming
 
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Queue
@@ -37,7 +38,7 @@ class FrameData:
 
 
 def process_synchronized_recording(
-    recording_dir: Path,
+    video_paths: Mapping[int, Path],
     cameras: dict[int, CameraData],
     tracker: Tracker,
     synced_timestamps: SynchronizedTimestamps,
@@ -57,7 +58,15 @@ def process_synchronized_recording(
     """
     all_sync_indices = synced_timestamps.sync_indices[::subsample]
     total = len(all_sync_indices)
-    cam_ids = [c for c in synced_timestamps.cam_ids if (recording_dir / f"cam_{c}.mp4").exists()]
+
+    timestamp_cam_ids = set(synced_timestamps.cam_ids)
+    cam_ids = sorted(cameras.keys())
+    for cam_id in cam_ids:
+        video_path = video_paths.get(cam_id)
+        if video_path is None or not video_path.exists():
+            raise ValueError(f"Video file not found for camera {cam_id}: {video_path}")
+        if cam_id not in timestamp_cam_ids:
+            raise ValueError(f"Camera {cam_id} is missing from synchronized timestamps")
 
     logger.info(
         f"Processing {total} sync indices "
@@ -88,8 +97,8 @@ def process_synchronized_recording(
         camera = cameras[cam_id]
         q = cam_queues[cam_id]
 
-        source = FrameSource(
-            recording_dir,
+        source = FrameSource.from_path(
+            video_paths[cam_id],
             cam_id,
             decode_threads=decode_threads,
             wanted_indices=set(frame_to_sync),
@@ -175,7 +184,7 @@ def process_synchronized_recording(
 
 
 def get_initial_thumbnails(
-    recording_dir: Path,
+    video_paths: Mapping[int, Path],
     cameras: dict[int, CameraData],
 ) -> dict[int, NDArray[np.uint8]]:
     """Extract first frame from each camera for thumbnail display.
@@ -188,8 +197,8 @@ def get_initial_thumbnails(
     thumbnails: dict[int, NDArray[np.uint8]] = {}
 
     for cam_id in cameras:
-        video_path = recording_dir / f"cam_{cam_id}.mp4"
-        if not video_path.exists():
+        video_path = video_paths.get(cam_id)
+        if video_path is None or not video_path.exists():
             logger.warning(f"Video file not found for cam_id {cam_id}")
             continue
 

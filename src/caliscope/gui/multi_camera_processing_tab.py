@@ -60,8 +60,8 @@ class MultiCameraProcessingTab(QWidget):
         # Create presenter via coordinator factory
         self._presenter = self.coordinator.create_multi_camera_presenter()
 
-        # Configure presenter with extrinsic recording directory and cameras
-        self._presenter.set_recording_dir(self.coordinator.workspace_guide.extrinsic_dir)
+        # Configure presenter with extrinsic video source and cameras
+        self._presenter.set_extrinsic_source()
         self._presenter.set_cameras(self.coordinator.camera_array.cameras)
 
         # Create view

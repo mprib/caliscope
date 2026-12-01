@@ -16,19 +16,21 @@ SESSION = Path(__root__, "tests", "sessions", "4_cam_recording")
 
 def test_first_frame_is_decoded_in_a_worker_thread(qtbot, monkeypatch):
     reader_threads = []
-    real_frame_source = lens_model_dialog.FrameSource
+    real_from_path = lens_model_dialog.FrameSource.from_path
 
-    def recording_frame_source(*args, **kwargs):
+    def recording_from_path(*args, **kwargs):
         reader_threads.append(threading.current_thread())
-        return real_frame_source(*args, **kwargs)
+        return real_from_path(*args, **kwargs)
 
-    monkeypatch.setattr(lens_model_dialog, "FrameSource", recording_frame_source)
+    monkeypatch.setattr(lens_model_dialog.FrameSource, "from_path", staticmethod(recording_from_path))
     task_manager = TaskManager()
     cameras = CameraArray.from_toml(SESSION / "camera_array.toml").cameras
+    extrinsic_dir = SESSION / "calibration" / "extrinsic"
+    video_paths = {cam_id: extrinsic_dir / f"cam_{cam_id}.mp4" for cam_id in cameras}
 
     dialog = LensModelDialog(
         cameras=cameras,
-        extrinsic_dir=SESSION / "calibration" / "extrinsic",
+        video_paths=video_paths,
         task_manager=task_manager,
         initial_cam_id=0,
     )

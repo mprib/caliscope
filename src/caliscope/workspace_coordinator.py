@@ -80,20 +80,23 @@ class WorkspaceCoordinator(QObject):
         super().__init__()
         self.workspace = workspace_dir
 
-        # Initialize repositories with explicit file paths
+        # Initialize settings and workspace guide first so repositories route
+        # outputs through WorkspaceGuide.
         self.settings_repository = ProjectSettingsRepository(workspace_dir / "project_settings.toml")
         self.camera_repository = CameraArrayRepository(workspace_dir / "camera_array.toml")
-        self.targets_repository = CalibrationTargetsRepository(workspace_dir / "calibration" / "targets")
-        self.intrinsic_report_repository = IntrinsicReportRepository(
-            workspace_dir / "calibration" / "intrinsic" / "reports"
-        )
+
+        logger.info("Building workspace guide")
+        self.workspace_guide = WorkspaceGuide(self.workspace)
+        self.workspace_guide.intrinsic_dir.mkdir(exist_ok=True, parents=True)
+        self.workspace_guide.extrinsic_dir.mkdir(exist_ok=True, parents=True)
+        self.workspace_guide.recording_dir.mkdir(exist_ok=True, parents=True)
+
+        self.targets_repository = CalibrationTargetsRepository(self.workspace_guide.targets_dir)
+        self.intrinsic_report_repository = IntrinsicReportRepository(self.workspace_guide.intrinsic_reports_dir)
 
         # CaptureVolume (extrinsic calibration system)
-        # Capture volume lives as a sibling to the tracker extraction directory.
-        # Extraction writes to .../ARUCO/image_points.csv, capture volume saves to .../capture_volume/.
-        self.capture_volume_repository = CaptureVolumeRepository(
-            workspace_dir / "calibration" / "extrinsic" / "capture_volume"
-        )
+        # Generated outputs live under <workspace>/outputs/extrinsic/.
+        self.capture_volume_repository = CaptureVolumeRepository(self.workspace_guide.capture_volume_dir)
         self._capture_volume: CaptureVolume | None = None
 
         # Initialize project files if they don't exist
@@ -101,12 +104,6 @@ class WorkspaceCoordinator(QObject):
 
         # streams will be used to play back recorded video with tracked markers to select frames
         self.camera_array = CameraArray({})  # empty camera array at init
-
-        logger.info("Building workspace guide")
-        self.workspace_guide = WorkspaceGuide(self.workspace)
-        self.workspace_guide.intrinsic_dir.mkdir(exist_ok=True, parents=True)
-        self.workspace_guide.extrinsic_dir.mkdir(exist_ok=True, parents=True)
-        self.workspace_guide.recording_dir.mkdir(exist_ok=True, parents=True)
 
         # Watch calibration directories for file changes
         self._setup_filesystem_watcher()
@@ -233,7 +230,7 @@ class WorkspaceCoordinator(QObject):
     def extrinsic_image_points_path(self) -> Path:
         """Path to 2D observations from extrinsic calibration extraction."""
         tracker_name = self.targets_repository.get_extrinsic_tracker_name()
-        return self.workspace_guide.extrinsic_dir / tracker_name / "image_points.csv"
+        return self.workspace_guide.extrinsic_image_points_path(tracker_name)
 
     @property
     def cameras_tab_enabled(self) -> bool:
@@ -576,10 +573,14 @@ class WorkspaceCoordinator(QObject):
         """
         from caliscope.exceptions import CalibrationError
 
-        intrinsic_path = self.workspace_guide.intrinsic_dir / f"cam_{cam_id}.mp4"
-        extrinsic_path = self.workspace_guide.extrinsic_dir / f"cam_{cam_id}.mp4"
+        intrinsic_path = self.workspace_guide.intrinsic_video_set().videos.get(cam_id)
+        extrinsic_path = self.workspace_guide.extrinsic_video_set().videos.get(cam_id)
 
-        if intrinsic_path.exists() and extrinsic_path.exists():
+        has_intrinsic = intrinsic_path is not None and intrinsic_path.exists()
+        has_extrinsic = extrinsic_path is not None and extrinsic_path.exists()
+
+        if has_intrinsic and has_extrinsic:
+            assert intrinsic_path is not None and extrinsic_path is not None
             i_props = read_video_properties(intrinsic_path)
             e_props = read_video_properties(extrinsic_path)
             if i_props["size"] != e_props["size"]:
@@ -587,9 +588,11 @@ class WorkspaceCoordinator(QObject):
                     f"Resolution mismatch for cam_{cam_id}: intrinsic {i_props['size']} vs extrinsic {e_props['size']}"
                 )
             size = i_props["size"]
-        elif intrinsic_path.exists():
+        elif has_intrinsic:
+            assert intrinsic_path is not None
             size = read_video_properties(intrinsic_path)["size"]
-        elif extrinsic_path.exists():
+        elif has_extrinsic:
+            assert extrinsic_path is not None
             size = read_video_properties(extrinsic_path)["size"]
         else:
             logger.warning(f"No video found for cam_{cam_id}")
@@ -613,9 +616,9 @@ class WorkspaceCoordinator(QObject):
             raise ValueError(f"No camera data for cam_id {cam_id}")
 
         camera = self.camera_array.cameras[cam_id]
-        video_path = self.workspace_guide.intrinsic_dir / f"cam_{cam_id}.mp4"
+        video_path = self.workspace_guide.intrinsic_video_set().videos.get(cam_id)
 
-        if not video_path.exists():
+        if video_path is None or not video_path.exists():
             raise ValueError(f"No intrinsic video for cam_id {cam_id}")
 
         # Get cached data for overlay restoration
@@ -736,6 +739,7 @@ class WorkspaceCoordinator(QObject):
             constraint_factory=constraint_factory,
             project_settings=self.settings_repository,
             extrinsic_target_type=extrinsic_target_type,
+            video_paths_provider=lambda: dict(self.workspace_guide.extrinsic_video_set().videos),
         )
 
         # Wire signal directly - no passthrough needed
@@ -754,11 +758,8 @@ class WorkspaceCoordinator(QObject):
             image_points: 2D observations from synchronized video processing
             tracker_name: Tracker name for subfolder (e.g., "CHARUCO")
         """
-        # Ensure the tracker directory exists
-        tracker_dir = self.workspace_guide.extrinsic_dir / tracker_name
-        tracker_dir.mkdir(parents=True, exist_ok=True)
-
-        output_path = tracker_dir / "image_points.csv"
+        output_path = self.workspace_guide.extrinsic_image_points_path(tracker_name)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         image_points.to_csv(output_path)
 
         logger.info(f"Persisted extrinsic image points: {len(image_points.df)} observations to {output_path}")

@@ -21,6 +21,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.process_synchronized_recording import process_synchronized_recording
 from caliscope.core.workflow_status import WorkspaceIssue
+from caliscope.core.workspace_paths import VideoSet
 from caliscope.gui.geometry.wireframe import WireframeSegment, wireframe_segments_from_view
 from caliscope.reconstruction.reconstruct_xyz import reconstruct_xyz
 from caliscope.recording.overlay_video_writer import OverlayVideoWriter
@@ -65,7 +66,7 @@ class _DimensionCheckRequest:
 
     generation: int
     recording_name: str
-    recording_path: Path
+    video_set: VideoSet
     expected_sizes: tuple[tuple[int, tuple[int, int] | None], ...]
     purpose: _DimensionCheckPurpose
     camera_array_snapshot: CameraArray | None = None
@@ -249,11 +250,21 @@ class ReconstructionPresenter(QObject):
             return ()
         missing_cam_ids = set(assessment.missing_camera_ids)
 
+        video_set = (
+            self._workspace_guide.recording_video_set(self._selected_recording)
+            if self._selected_recording is not None
+            else None
+        )
         issues: list[WorkspaceIssue] = []
         for outcome in self._dimension_assessment.outcomes:
             if outcome.cam_id in missing_cam_ids:
                 continue
-            relative_path = f"recordings/{self._selected_recording}/cam_{outcome.cam_id}.mp4"
+            video_path = video_set.videos.get(outcome.cam_id) if video_set is not None else None
+            relative_path = (
+                self._workspace_guide.display_path(video_path)
+                if video_path is not None
+                else f"recordings/{self._selected_recording}/cam_{outcome.cam_id}.mp4"
+            )
             expected = outcome.expected_size
             actual = outcome.actual_size
             if expected is None or expected[0] <= 0 or expected[1] <= 0:
@@ -357,7 +368,7 @@ class ReconstructionPresenter(QObject):
         """Existing directory for the selected recording session, if any."""
         if self._selected_recording is None:
             return None
-        recording_dir = self._workspace_dir / "recordings" / self._selected_recording
+        recording_dir = self._workspace_guide.recording_dir / self._selected_recording
         return recording_dir if recording_dir.is_dir() else None
 
     @property
@@ -369,13 +380,7 @@ class ReconstructionPresenter(QObject):
         if not self._selected_recording or not self._selected_tracker:
             return None
 
-        return (
-            self._workspace_dir
-            / "recordings"
-            / self._selected_recording
-            / self._selected_tracker
-            / f"xyz_{self._selected_tracker}.csv"
-        )
+        return self._workspace_guide.recording_xyz_path(self._selected_recording, self._selected_tracker)
 
     @property
     def last_error(self) -> str | None:
@@ -474,10 +479,11 @@ class ReconstructionPresenter(QObject):
             return
 
         camera_array = camera_array_snapshot or self._camera_array
+        video_set = self._workspace_guide.recording_video_set(self._selected_recording)
         request = _DimensionCheckRequest(
             generation=self._dimension_generation,
             recording_name=self._selected_recording,
-            recording_path=self._workspace_dir / "recordings" / self._selected_recording,
+            video_set=video_set,
             expected_sizes=self._expected_sizes(camera_array),
             purpose=purpose,
             camera_array_snapshot=camera_array_snapshot,
@@ -492,7 +498,7 @@ class ReconstructionPresenter(QObject):
         """Submit one dimensions worker and retain ownership until its terminal signal."""
 
         def worker(_token, _handle):
-            return check_recording_dimensions(request.recording_path, request.expected_sizes)
+            return check_recording_dimensions(request.video_set.videos, request.expected_sizes)
 
         handle = self._task_manager.submit(worker, name="recording-dimension-check", auto_start=False)
         request.handle = handle
@@ -516,7 +522,6 @@ class ReconstructionPresenter(QObject):
         return (
             request.generation == self._dimension_generation
             and request.recording_name == self._selected_recording
-            and request.recording_path == self._workspace_dir / "recordings" / request.recording_name
             and request.expected_sizes == self._expected_sizes(self._camera_array)
         )
 
@@ -721,20 +726,21 @@ class ReconstructionPresenter(QObject):
 
         # The preflight checked headers. Reassess cheap structural facts before
         # timestamps, tracker construction, directories, or output writes.
-        structural = self._workspace_guide.assess_camera_videos(request.recording_path, camera_array.cameras)
+        recording_dir = self._workspace_guide.recording_dir / request.recording_name
+        structural = self._workspace_guide.assess_camera_videos(recording_dir, camera_array.cameras)
         if not structural.is_ready:
             self._invalidate_dimension_validation()
             self._request_dimension_check(_DimensionCheckPurpose.SELECTION)
             return
 
-        recording_path = request.recording_path
+        video_set = self._workspace_guide.recording_video_set(request.recording_name)
         tracker_name = self._selected_tracker
         if tracker_name is None:
             return
         cam_ids = sorted(camera_array.cameras.keys())
 
         try:
-            synced_timestamps = SynchronizedTimestamps.load(recording_path, cam_ids)
+            synced_timestamps = SynchronizedTimestamps.from_video_set(video_set, cam_ids)
         except ValueError as e:
             # Incompatible videos: reject cleanly, stay out of RECONSTRUCTING.
             logger.error(f"Cannot load timestamps: {e}")
@@ -743,7 +749,7 @@ class ReconstructionPresenter(QObject):
             return
 
         tracker = tracker_registry.create(tracker_name)
-        tracker_dir = recording_path / tracker_name
+        tracker_dir = self._workspace_guide.recording_output_dir(request.recording_name, tracker_name)
         tracker_dir.mkdir(parents=True, exist_ok=True)
         camera_array.to_toml(tracker_dir / "camera_array.toml")
 
@@ -773,7 +779,7 @@ class ReconstructionPresenter(QObject):
 
             try:
                 image_points = process_synchronized_recording(
-                    recording_dir=recording_path,
+                    video_paths=video_set.videos,
                     cameras=camera_array.cameras,
                     tracker=tracker,
                     synced_timestamps=synced_timestamps,

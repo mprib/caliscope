@@ -1,5 +1,6 @@
 """Pixel-dimension compatibility checks for one recording session."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,7 +33,7 @@ class RecordingDimensionAssessment:
 
 
 def check_recording_dimensions(
-    recording_dir: Path,
+    video_paths: Mapping[int, Path],
     expected_sizes: tuple[tuple[int, tuple[int, int] | None], ...],
 ) -> RecordingDimensionAssessment:
     """Check supplied recording cameras against their calibrated dimensions.
@@ -53,10 +54,21 @@ def check_recording_dimensions(
             )
             continue
 
-        video_path = recording_dir / f"cam_{cam_id}.mp4"
+        video_path = video_paths.get(cam_id)
+        if video_path is None:
+            outcomes.append(
+                CameraDimensionOutcome(
+                    cam_id=cam_id,
+                    expected_size=expected_size,
+                    actual_size=None,
+                    error=f"Video file not found for camera {cam_id}.",
+                )
+            )
+            continue
+
         try:
             actual_size = read_video_dimensions(video_path)
-        except (FileNotFoundError, ValueError) as error:
+        except (FileNotFoundError, ValueError, OSError) as error:
             outcomes.append(
                 CameraDimensionOutcome(
                     cam_id=cam_id,

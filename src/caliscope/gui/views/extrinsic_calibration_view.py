@@ -757,7 +757,7 @@ class ExtrinsicCalibrationView(QWidget):
         depth_ratios = {row.cam_id: row.depth_ratio for row in self._quality_data.camera_rows}
         dialog = LensModelDialog(
             cameras=self._quality_data.cameras,
-            extrinsic_dir=self._quality_data.extrinsic_dir,
+            video_paths=self._quality_data.extrinsic_video_paths,
             depth_ratios=depth_ratios,
             initial_cam_id=cam_id,
             task_manager=self._presenter.task_manager,

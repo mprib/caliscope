@@ -6,6 +6,7 @@ from pathlib import Path
 
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.workflow_status import WorkspaceIssue
+from caliscope.core.workspace_paths import VideoSet
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +42,63 @@ class WorkspaceGuide:
         """
         self.workspace_dir = workspace_dir
         self.calibration_dir = Path(workspace_dir, "calibration")
+        self.targets_dir = Path(workspace_dir, "calibration", "targets")
         self.intrinsic_dir = Path(workspace_dir, "calibration", "intrinsic")
         self.extrinsic_dir = Path(workspace_dir, "calibration", "extrinsic")
         self.recording_dir = Path(workspace_dir, "recordings")
+
+        # Generated outputs always live under <workspace>/outputs/ so input
+        # video directories remain strictly read-only.
+        self.outputs_dir = Path(workspace_dir, "outputs")
+        self.intrinsic_reports_dir = Path(self.outputs_dir, "intrinsic", "reports")
+        self.extrinsic_output_dir = Path(self.outputs_dir, "extrinsic")
+        self.capture_volume_dir = Path(self.extrinsic_output_dir, "capture_volume")
+        self.recordings_output_dir = Path(self.outputs_dir, "recordings")
+
+    def extrinsic_image_points_path(self, tracker_name: str) -> Path:
+        """Path to 2D observations persisted by extrinsic extraction."""
+        return self.extrinsic_output_dir / tracker_name / "image_points.csv"
+
+    def recording_output_dir(self, session_name: str, tracker_name: str) -> Path:
+        """Directory where reconstruction artifacts for a recording session live."""
+        return self.recordings_output_dir / session_name / tracker_name
+
+    def recording_xyz_path(self, session_name: str, tracker_name: str) -> Path:
+        """Path to the primary 3D xyz CSV output for a recording session."""
+        return self.recording_output_dir(session_name, tracker_name) / f"xyz_{tracker_name}.csv"
+
+    def _folder_video_set(self, directory: Path) -> VideoSet:
+        """Resolve canonical cam_N.mp4 files and optional timestamps.csv in a folder."""
+        videos: dict[int, Path] = {}
+        for cam_id in self.get_cam_ids_in_dir(directory):
+            videos[cam_id] = directory / f"cam_{cam_id}.mp4"
+        timestamps_path = directory / "timestamps.csv"
+        return VideoSet(
+            videos=videos,
+            timestamps=timestamps_path if timestamps_path.is_file() else None,
+        )
+
+    def intrinsic_video_set(self) -> VideoSet:
+        """Resolve intrinsic camera video paths (intrinsic videos never use timestamps.csv)."""
+        videos: dict[int, Path] = {}
+        for cam_id in self.get_cam_ids_in_dir(self.intrinsic_dir):
+            videos[cam_id] = self.intrinsic_dir / f"cam_{cam_id}.mp4"
+        return VideoSet(videos=videos, timestamps=None)
+
+    def extrinsic_video_set(self) -> VideoSet:
+        """Resolve extrinsic camera video paths and optional timestamps.csv."""
+        return self._folder_video_set(self.extrinsic_dir)
+
+    def recording_video_set(self, session_name: str) -> VideoSet:
+        """Resolve video paths and optional timestamps.csv for one recording session."""
+        return self._folder_video_set(self.recording_dir / session_name)
+
+    def display_path(self, path: Path) -> str:
+        """Format path relative to workspace when inside it, otherwise as absolute string."""
+        try:
+            return path.relative_to(self.workspace_dir).as_posix()
+        except ValueError:
+            return str(path)
 
     def get_cam_ids_in_dir(self, directory: Path) -> list[int]:
         """
@@ -247,7 +302,7 @@ class WorkspaceGuide:
         return [name for name, assessment in assessments.items() if assessment.is_ready]
 
     def _relative_path(self, path: Path) -> str:
-        return path.relative_to(self.workspace_dir).as_posix()
+        return self.display_path(path)
 
     def get_cam_ids(self) -> list[int]:
         """Return the authoritative list of camera IDs from extrinsic directory.

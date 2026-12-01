@@ -8,7 +8,6 @@ from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QKeyEvent
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from caliscope.gui.theme import Colors
 from caliscope.gui.widgets.link_label import LinkLabel
 
 
@@ -43,25 +42,6 @@ class FolderLink(LinkLabel):
             self.setToolTip("Folder unavailable")
         else:
             self.setToolTip(f"Folder unavailable: {folder}")
-        self._set_underline(False)
-
-    def _set_underline(self, underline: bool) -> None:
-        """Apply LinkLabel styling with a visible keyboard-focus indicator."""
-        enabled = self.isEnabled()
-        decoration = "underline" if underline and enabled else "none"
-        color = Colors.PRIMARY if enabled else Colors.TEXT_DISABLED
-        focus_border = f"1px solid {Colors.PRIMARY}" if enabled and self.hasFocus() else "1px solid transparent"
-        self.setStyleSheet(
-            f"color: {color}; font-size: {self._font_size_px}px; text-decoration: {decoration}; border: {focus_border};"
-        )
-
-    def focusInEvent(self, event) -> None:  # type: ignore[override]
-        super().focusInEvent(event)
-        self._set_underline(True)
-
-    def focusOutEvent(self, event) -> None:  # type: ignore[override]
-        super().focusOutEvent(event)
-        self._set_underline(False)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):

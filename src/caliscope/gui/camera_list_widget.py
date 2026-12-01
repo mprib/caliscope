@@ -10,13 +10,16 @@ Uses both icons and color for accessibility (not color-alone).
 import logging
 from collections.abc import Collection
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
 from caliscope.cameras.camera_array import CameraArray
+from caliscope.gui.theme import ThemeTokens, current_tokens, get_theme_manager
 
 logger = logging.getLogger(__name__)
+
+_CALIBRATED_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 class CameraListWidget(QListWidget):
@@ -37,24 +40,25 @@ class CameraListWidget(QListWidget):
         self._visible_cam_ids = set(visible_cam_ids) if visible_cam_ids is not None else None
         self._cam_id_to_row: dict[int, int] = {}
 
-        # Style for comfortable row height and strong selection highlight
+        # Style for comfortable row height; selection highlight follows Fusion QPalette
         self.setStyleSheet("""
             QListWidget::item {
                 padding: 8px 12px;
                 min-height: 24px;
             }
-            QListWidget::item:selected {
-                background-color: #3a5f8a;
-            }
         """)
 
         self._populate_list()
         self.currentRowChanged.connect(self._on_row_changed)
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _populate_list(self) -> None:
         """Build list items from camera array."""
         self.clear()
         self._cam_id_to_row.clear()
+        tokens = current_tokens()
 
         for cam_id, camera in sorted(self._camera_array.cameras.items()):
             if self._visible_cam_ids is not None and cam_id not in self._visible_cam_ids:
@@ -64,20 +68,34 @@ class CameraListWidget(QListWidget):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, cam_id)
 
-            if camera.matrix is not None and camera.distortions is not None:
-                # Calibrated: filled circle + green text + optional RMSE
+            is_calibrated = camera.matrix is not None and camera.distortions is not None
+            item.setData(_CALIBRATED_ROLE, is_calibrated)
+
+            if is_calibrated:
+                # Calibrated: filled circle + success text + optional RMSE
                 if camera.error is not None:
                     text = f"\u25cf Cam {cam_id} \u2014 {camera.error:.2f}px"
                 else:
                     text = f"\u25cf Cam {cam_id}"
-                item.setForeground(QBrush(QColor("#4CAF50")))  # Material green
+                item.setForeground(QBrush(QColor(tokens.success)))
             else:
-                # Not calibrated: hollow circle + red text
+                # Not calibrated: hollow circle + error text
                 text = f"\u25cb Cam {cam_id}"
-                item.setForeground(QBrush(QColor("#F44336")))  # Material red
+                item.setForeground(QBrush(QColor(tokens.error)))
 
             item.setText(text)
             self.addItem(item)
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Update item foreground brushes in place without rebuilding the list."""
+        for row in range(self.count()):
+            item = self.item(row)
+            if item is None:
+                continue
+            is_calibrated = bool(item.data(_CALIBRATED_ROLE))
+            color = tokens.success if is_calibrated else tokens.error
+            item.setForeground(QBrush(QColor(color)))
 
     def _on_row_changed(self, row: int) -> None:
         """Handle selection change and emit camera_selected signal."""

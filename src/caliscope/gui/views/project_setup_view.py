@@ -16,7 +16,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt, Signal
+from PySide6.QtCore import QByteArray, Qt, Signal, Slot
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -38,7 +38,9 @@ from PySide6.QtWidgets import (
 
 from caliscope.core.charuco import Charuco, DictionaryCapacityError
 from caliscope.core.workflow_status import StepStatus, WorkflowStatus
+from caliscope.gui.icons import load_tinted_svg_bytes
 from caliscope.gui.tab_names import TabName
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens, get_theme_manager
 from caliscope.gui.utils.aruco_preview import render_aruco_pixmap
 from caliscope.gui.utils.chessboard_preview import render_chessboard_pixmap
 from caliscope.gui.utils.charuco_preview import render_charuco_pixmap
@@ -84,6 +86,7 @@ class WorkflowStepRow(QWidget):
         super().__init__(parent)
         self._step_name = step_name
         self._target_tab = target_tab
+        self._current_status: StepStatus | None = None
 
         self._setup_ui()
         self._connect_signals()
@@ -105,7 +108,7 @@ class WorkflowStepRow(QWidget):
 
         # Status detail text
         self._status_label = QLabel()
-        self._status_label.setStyleSheet("color: #888;")
+        apply_style(self._status_label, Style.MUTED_TEXT)
         layout.addWidget(self._status_label)
 
         layout.addStretch()
@@ -117,19 +120,29 @@ class WorkflowStepRow(QWidget):
 
     def _connect_signals(self) -> None:
         self._nav_btn.clicked.connect(lambda: self.navigation_requested.emit(self._target_tab))
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
-    def _load_colored_svg(self, svg_path: Path, color: str) -> None:
-        """Load an SVG file and replace currentColor with the specified color.
+    def _apply_status_style(self, status: StepStatus, tokens: ThemeTokens) -> None:
+        """Load the status SVG icon and tint both icon and label for ``tokens``."""
+        if status == StepStatus.COMPLETE:
+            icon_name, color = "status-complete.svg", tokens.success
+        elif status == StepStatus.INCOMPLETE:
+            icon_name, color = "status-incomplete.svg", tokens.warning
+        elif status == StepStatus.AVAILABLE:
+            icon_name, color = "status-available.svg", tokens.info
+        else:  # NOT_STARTED
+            icon_name, color = "status-not-started.svg", tokens.text_muted
 
-        Args:
-            svg_path: Path to the SVG file
-            color: Hex color code (e.g., "#4CAF50")
-        """
-        with open(svg_path) as f:
-            svg_content = f.read()
-        # Replace currentColor with the actual color
-        colored_svg = svg_content.replace("currentColor", color)
-        self._status_icon.load(QByteArray(colored_svg.encode()))
+        self._status_icon.load(QByteArray(load_tinted_svg_bytes(icon_name, color)))
+        self._name_label.setStyleSheet(f"font-weight: bold; color: {color};")
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Re-tint status icon and label when theme changes."""
+        if self._current_status is not None:
+            self._apply_status_style(self._current_status, tokens)
 
     def set_status(self, status: StepStatus, detail_text: str) -> None:
         """Update the row's visual state.
@@ -138,28 +151,9 @@ class WorkflowStepRow(QWidget):
             status: The step's completion status
             detail_text: Descriptive text (e.g., "4/4 cameras calibrated")
         """
+        self._current_status = status
         self._status_label.setText(detail_text)
-
-        # Get icons directory
-        icons_dir = Path(__file__).parent.parent / "icons"
-
-        # Load appropriate SVG icon with color
-        if status == StepStatus.COMPLETE:
-            # Green checkmark
-            self._load_colored_svg(icons_dir / "status-complete.svg", "#4CAF50")
-            self._name_label.setStyleSheet("font-weight: bold; color: #4CAF50;")
-        elif status == StepStatus.INCOMPLETE:
-            # Yellow/amber partial/in-progress
-            self._load_colored_svg(icons_dir / "status-incomplete.svg", "#FFA000")
-            self._name_label.setStyleSheet("font-weight: bold; color: #FFA000;")
-        elif status == StepStatus.AVAILABLE:
-            # Blue indicator for optional capability
-            self._load_colored_svg(icons_dir / "status-available.svg", "#2196F3")
-            self._name_label.setStyleSheet("font-weight: bold; color: #2196F3;")
-        else:  # NOT_STARTED
-            # Gray not started
-            self._load_colored_svg(icons_dir / "status-not-started.svg", "#666666")
-            self._name_label.setStyleSheet("font-weight: bold; color: #888;")
+        self._apply_status_style(status, current_tokens())
 
 
 class ProjectSetupView(QWidget):
@@ -289,9 +283,7 @@ class ProjectSetupView(QWidget):
         self._intrinsic_charuco_preview = QLabel()
         self._intrinsic_charuco_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._intrinsic_charuco_preview.setMinimumSize(200, 200)
-        self._intrinsic_charuco_preview.setStyleSheet(
-            "QLabel { background-color: #2a2a2a; border: 1px solid #555; border-radius: 4px; }"
-        )
+        apply_style(self._intrinsic_charuco_preview, Style.MEDIA_SURFACE)
         charuco_layout.addWidget(self._intrinsic_charuco_preview)
         self._intrinsic_stack.addWidget(charuco_page)
 
@@ -305,9 +297,7 @@ class ProjectSetupView(QWidget):
         self._intrinsic_chessboard_preview = QLabel()
         self._intrinsic_chessboard_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._intrinsic_chessboard_preview.setMinimumSize(200, 200)
-        self._intrinsic_chessboard_preview.setStyleSheet(
-            "QLabel { background-color: #2a2a2a; border: 1px solid #555; border-radius: 4px; }"
-        )
+        apply_style(self._intrinsic_chessboard_preview, Style.MEDIA_SURFACE)
         chessboard_layout.addWidget(self._intrinsic_chessboard_preview)
         self._intrinsic_stack.addWidget(chessboard_page)
 
@@ -378,9 +368,7 @@ class ProjectSetupView(QWidget):
         self._extrinsic_charuco_preview = QLabel()
         self._extrinsic_charuco_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._extrinsic_charuco_preview.setMinimumSize(200, 200)
-        self._extrinsic_charuco_preview.setStyleSheet(
-            "QLabel { background-color: #2a2a2a; border: 1px solid #555; border-radius: 4px; }"
-        )
+        apply_style(self._extrinsic_charuco_preview, Style.MEDIA_SURFACE)
         charuco_layout.addWidget(self._extrinsic_charuco_preview)
         self._extrinsic_stack.addWidget(charuco_page)
 
@@ -414,14 +402,14 @@ class ProjectSetupView(QWidget):
 
         # Camera count display (read-only, derived from filesystem)
         self._camera_count_label = QLabel()
-        self._camera_count_label.setStyleSheet("color: #888; font-style: italic;")
+        apply_style(self._camera_count_label, Style.HELPER_TEXT)
         layout.addWidget(self._camera_count_label)
 
         self._file_feedback_label = QLabel()
         self._file_feedback_label.setObjectName("fileFeedbackLabel")
         self._file_feedback_label.setTextFormat(Qt.TextFormat.PlainText)
         self._file_feedback_label.setWordWrap(True)
-        self._file_feedback_label.setStyleSheet("color: #888;")
+        apply_style(self._file_feedback_label, Style.MUTED_TEXT)
         layout.addWidget(self._file_feedback_label)
 
         # Create workflow step rows
@@ -443,16 +431,27 @@ class ProjectSetupView(QWidget):
 
         # Color key legend
         layout.addSpacing(12)
-        legend = QLabel(
-            '<span style="color: #4CAF50;">●</span> Complete · '
-            '<span style="color: #FFA000;">●</span> In Progress · '
-            '<span style="color: #2196F3;">●</span> Available · '
-            '<span style="color: #666666;">●</span> Not Started'
-        )
-        legend.setStyleSheet("color: #888; font-size: 11px;")
-        layout.addWidget(legend)
+        self._legend_label = QLabel()
+        apply_style(self._legend_label, Style.MUTED_TEXT)
+        self._legend_label.setStyleSheet("font-size: 11px;")
+        self._update_legend(current_tokens())
+        layout.addWidget(self._legend_label)
 
         return group
+
+    def _update_legend(self, tokens: ThemeTokens) -> None:
+        """Render the workflow status legend with active theme status colors."""
+        self._legend_label.setText(
+            f'<span style="color: {tokens.success};">●</span> Complete · '
+            f'<span style="color: {tokens.warning};">●</span> In Progress · '
+            f'<span style="color: {tokens.info};">●</span> Available · '
+            f'<span style="color: {tokens.text_muted};">●</span> Not Started'
+        )
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Refresh legend colors on live theme switch."""
+        self._update_legend(tokens)
 
     # -------------------------------------------------------------------------
     # Signal Connections
@@ -485,6 +484,10 @@ class ProjectSetupView(QWidget):
         # UI buttons
         self._intrinsic_save_btn.clicked.connect(self._save_intrinsic_target)
         self._extrinsic_save_btn.clicked.connect(self._save_extrinsic_target)
+
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     # -------------------------------------------------------------------------
     # Event Handlers - Intrinsic Target

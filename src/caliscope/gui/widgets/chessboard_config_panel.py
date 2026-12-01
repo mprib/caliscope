@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from caliscope.core.chessboard import Chessboard
-from caliscope.gui.theme import Typography
+from caliscope.gui.theme import Style, apply_style
 from caliscope.gui.utils.spinbox_utils import setup_spinbox_sizing
 
 logger = logging.getLogger(__name__)
@@ -91,7 +91,7 @@ class ChessboardConfigPanel(QWidget):
 
         # Helper text explaining square counts (muted italic, dynamically updated)
         self._helper_label = QLabel()
-        self._helper_label.setStyleSheet(Typography.HELPER_TEXT)
+        apply_style(self._helper_label, Style.HELPER_TEXT)
         self._update_helper_text()
         main_layout.addWidget(self._helper_label)
 

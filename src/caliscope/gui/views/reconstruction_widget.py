@@ -10,7 +10,7 @@ This is a thin MVP widget following the state-driven UI pattern.
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
     QComboBox,
     QGroupBox,
@@ -33,7 +33,7 @@ from caliscope.gui.widgets.qt3d_playback_widget import Qt3DPlaybackWidget, openg
 from caliscope.gui.widgets.folder_link import FolderLink
 from caliscope.gui.widgets.workspace_issue_label import WorkspaceIssueLabel
 from caliscope import MODELS_DIR
-from caliscope.gui.theme import Colors
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens, get_theme_manager
 from caliscope.trackers import tracker_registry
 
 logger = logging.getLogger(__name__)
@@ -126,7 +126,7 @@ class ReconstructionWidget(QWidget):
         status_layout.addWidget(self._status_message)
 
         self._calibration_indicator = QLabel()
-        self._calibration_indicator.setStyleSheet("color: #888; font-style: italic;")
+        apply_style(self._calibration_indicator, Style.HELPER_TEXT)
         self._calibration_indicator.setWordWrap(True)
         self._calibration_indicator.hide()
         status_layout.addWidget(self._calibration_indicator)
@@ -197,6 +197,10 @@ class ReconstructionWidget(QWidget):
         self._process_btn.clicked.connect(self._on_process_clicked)
         self._presenter.model_download_needed.connect(self._show_model_download_dialog)
         self._presenter.camera_array_changed.connect(self._on_camera_array_changed)
+
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _populate_initial_data(self) -> None:
         """Populate lists with available recordings and trackers."""
@@ -291,6 +295,20 @@ class ReconstructionWidget(QWidget):
 
         return "Process"
 
+    def _apply_state_label_style(self, state: ReconstructionState, tokens: ThemeTokens) -> None:
+        """Apply status color to state label using active theme tokens."""
+        if state == ReconstructionState.COMPLETE:
+            self._state_label.setStyleSheet(f"color: {tokens.success}; font-weight: bold;")
+        elif state == ReconstructionState.ERROR:
+            self._state_label.setStyleSheet(f"color: {tokens.error}; font-weight: bold;")
+        else:
+            self._state_label.setStyleSheet("")
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Refresh state label status color on live theme switch."""
+        self._apply_state_label_style(self._presenter.state, tokens)
+
     def _update_ui_for_state(self, state: ReconstructionState) -> None:
         """Update all UI elements based on presenter state.
 
@@ -303,12 +321,7 @@ class ReconstructionWidget(QWidget):
         self._state_label.setText(f"State: {state.name}")
 
         # State-specific styling
-        if state == ReconstructionState.COMPLETE:
-            self._state_label.setStyleSheet("color: #4CAF50; font-weight: bold;")
-        elif state == ReconstructionState.ERROR:
-            self._state_label.setStyleSheet("color: #F44336; font-weight: bold;")
-        else:
-            self._state_label.setStyleSheet("")
+        self._apply_state_label_style(state, current_tokens())
 
         # Status message
         if state == ReconstructionState.RECONSTRUCTING:
@@ -457,10 +470,8 @@ class ReconstructionWidget(QWidget):
                     "LIBGL_ALWAYS_SOFTWARE=1 caliscope"
                 )
                 fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                fallback.setStyleSheet(
-                    f"QLabel {{ color: {Colors.TEXT_MUTED}; font-size: 14px; "
-                    f"background-color: {Colors.SURFACE}; border: 1px dashed {Colors.BORDER}; border-radius: 4px; }}"
-                )
+                apply_style(fallback, Style.PLACEHOLDER_BOX)
+                fallback.setStyleSheet("font-size: 14px;")
                 fallback.setFixedHeight(150)
                 self._viz_container.addWidget(fallback)
             self._last_displayed_input_key = input_key

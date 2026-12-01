@@ -10,10 +10,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from caliscope.gui.tab_names import TabName
+from caliscope.gui.theme import ThemeTokens, current_tokens, get_theme_manager
 
 if TYPE_CHECKING:
     from caliscope.cameras.camera_array import CameraArray, CameraData
@@ -23,7 +24,9 @@ logger = logging.getLogger(__name__)
 
 DOCS_URL = "https://mprib.github.io/caliscope/extrinsic_calibration_reference/#skipping-intrinsic-calibration"
 
-_NO_INTRINSICS_HTML = f"""
+
+def _no_intrinsics_html(link_color: str) -> str:
+    return f"""
 <h3>No intrinsic calibration videos</h3>
 
 <p>This tab calibrates each camera's lens (focal length, distortion) from videos in
@@ -50,7 +53,7 @@ assuming it worked.</p>
 <p>To calibrate intrinsics here, add <code>calibration/intrinsic/cam_N.mp4</code> videos
 and this tab will activate.</p>
 
-<p><a href="{DOCS_URL}">Skipping intrinsic calibration: documentation</a></p>
+<p><a href="{DOCS_URL}" style="color: {link_color};">Skipping intrinsic calibration: documentation</a></p>
 """
 
 
@@ -66,7 +69,7 @@ def _camera_row(camera: CameraData) -> str:
     )
 
 
-def _loaded_intrinsics_html(calibrated: list[CameraData], uncalibrated: list[CameraData]) -> str:
+def _loaded_intrinsics_html(calibrated: list[CameraData], uncalibrated: list[CameraData], link_color: str) -> str:
     rows = "".join(_camera_row(camera) for camera in calibrated)
     html = f"""
 <h3>Intrinsics loaded from camera_array.toml</h3>
@@ -88,19 +91,20 @@ this tab will activate. The new result replaces the stored values for that camer
         html += f"""
 <p><b>Cameras {ids} have no intrinsics.</b> Extrinsic calibration will have to estimate
 them. This path is experimental and can give poor results; see the
-<a href="{DOCS_URL}">documentation on skipping intrinsic calibration</a>.</p>
+<a href="{DOCS_URL}" style="color: {link_color};">documentation on skipping intrinsic calibration</a>.</p>
 """
     return html
 
 
-def placeholder_html(camera_array: CameraArray) -> str:
+def placeholder_html(camera_array: CameraArray, link_color: str | None = None) -> str:
     """Explain the intrinsic situation for the cameras in the workspace."""
+    resolved_link_color = link_color if link_color is not None else current_tokens().accent_text
     cameras = [camera_array.cameras[cam_id] for cam_id in sorted(camera_array.cameras)]
     calibrated = [camera for camera in cameras if camera.matrix is not None]
     uncalibrated = [camera for camera in cameras if camera.matrix is None]
     if calibrated:
-        return _loaded_intrinsics_html(calibrated, uncalibrated)
-    return _NO_INTRINSICS_HTML
+        return _loaded_intrinsics_html(calibrated, uncalibrated, resolved_link_color)
+    return _no_intrinsics_html(resolved_link_color)
 
 
 class CamerasInfoPlaceholder(QWidget):
@@ -137,8 +141,16 @@ class CamerasInfoPlaceholder(QWidget):
         layout.addWidget(scroll)
 
         coordinator.status_changed.connect(self.refresh)
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
         self.refresh()
 
     def refresh(self) -> None:
         """Re-read the camera array so the text follows the workspace."""
-        self._label.setText(placeholder_html(self._coordinator.camera_array))
+        self._label.setText(placeholder_html(self._coordinator.camera_array, link_color=current_tokens().accent_text))
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Rebuild rich-text HTML so anchor link colors follow the active theme."""
+        self._label.setText(placeholder_html(self._coordinator.camera_array, link_color=tokens.accent_text))

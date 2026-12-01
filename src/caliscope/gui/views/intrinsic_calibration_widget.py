@@ -11,7 +11,7 @@ from typing import Any
 
 import cv2
 from numpy.typing import NDArray
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -32,7 +32,7 @@ from caliscope.gui.presenters.intrinsic_calibration_presenter import (
     IntrinsicCalibrationPresenter,
     IntrinsicCalibrationState,
 )
-from caliscope.gui.theme import Colors, Styles
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens, get_theme_manager
 from caliscope.gui.utils.frame_display import cv2_to_qlabel, resize_to_square
 from caliscope.packets import PixelFormat, PointPacket, TrackedFrame
 from caliscope.trackers.helper import apply_rotation
@@ -56,23 +56,30 @@ class CalibrationResultsDisplay(QWidget):
     RMSE_EXCELLENT = 0.5  # pixels
     RMSE_ACCEPTABLE = 1.0  # pixels
 
-    # Style for row labels with tooltip indicator (dotted underline)
-    # QToolTip rule ensures tooltip popup doesn't inherit the underline
-    _INFO_LABEL_STYLE = (
-        "QLabel { text-decoration: underline dotted; text-decoration-color: #888; "
-        "text-underline-offset: 2px; } "
-        "QToolTip { text-decoration: none; }"
-    )
-
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        self._info_labels: list[QLabel] = []
+        self._last_rmse: float | None = None
         self._setup_ui()
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
+
+    @staticmethod
+    def _info_label_style(tokens: ThemeTokens) -> str:
+        """Return tooltip-indicator dotted underline stylesheet for ``tokens``."""
+        return (
+            f"QLabel {{ text-decoration: underline dotted; text-decoration-color: {tokens.text_muted}; "
+            "text-underline-offset: 2px; } "
+            "QToolTip { text-decoration: none; }"
+        )
 
     def _create_info_label(self, text: str, tooltip: str) -> QLabel:
         """Create a row label with discoverable tooltip styling (dotted underline)."""
         label = QLabel(text)
         label.setToolTip(tooltip)
-        label.setStyleSheet(self._INFO_LABEL_STYLE)
+        label.setStyleSheet(self._info_label_style(current_tokens()))
+        self._info_labels.append(label)
         return label
 
     def _setup_ui(self) -> None:
@@ -233,19 +240,29 @@ class CalibrationResultsDisplay(QWidget):
         dist_layout.addRow(k3_row, self._k3_label)
         layout.addWidget(dist_group)
 
-    def _format_rmse_with_color(self, rmse: float) -> str:
+    def _format_rmse_with_color(self, rmse: float, tokens: ThemeTokens | None = None) -> str:
         """Format RMSE value with color-coded quality indicator.
 
         Returns HTML span with color based on quality thresholds.
         """
+        t = tokens if tokens is not None else current_tokens()
         if rmse < self.RMSE_EXCELLENT:
-            color = "#4CAF50"  # Green - excellent
+            color = t.success
         elif rmse < self.RMSE_ACCEPTABLE:
-            color = "#FFC107"  # Yellow/amber - acceptable
+            color = t.warning
         else:
-            color = "#F44336"  # Red - needs attention
+            color = t.error
 
         return f'<span style="color: {color}; font-weight: bold;">{rmse:.3f} px</span>'
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Refresh RMSE badge and tooltip underline colors on theme change."""
+        info_style = self._info_label_style(tokens)
+        for label in self._info_labels:
+            label.setStyleSheet(info_style)
+        if self._last_rmse is not None:
+            self._rmse_label.setText(self._format_rmse_with_color(self._last_rmse, tokens))
 
     def _format_percentage(self, fraction: float) -> str:
         """Format a 0-1 fraction as a percentage string."""
@@ -261,6 +278,7 @@ class CalibrationResultsDisplay(QWidget):
         report = output.report
 
         # Fit quality - RMSE with color-coding
+        self._last_rmse = report.rmse
         self._rmse_label.setText(self._format_rmse_with_color(report.rmse))
         self._grid_count_label.setText(str(report.frames_used))
 
@@ -303,6 +321,7 @@ class CalibrationResultsDisplay(QWidget):
 
     def reset(self) -> None:
         """Reset all values to placeholder state."""
+        self._last_rmse = None
         # Fit quality
         self._rmse_label.setText("—")
         self._grid_count_label.setText("—")
@@ -579,13 +598,15 @@ class IntrinsicCalibrationWidget(QWidget):
         self._frame_label = QLabel()
         self._frame_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._frame_label.setMinimumSize(500, 500)
-        self._frame_label.setStyleSheet("background-color: #1a1a1a;")
+        apply_style(self._frame_label, Style.MEDIA_SURFACE)
         video_layout.addWidget(self._frame_label)
 
         # Legend for boundary overlay (hidden by default)
-        self._boundary_legend = QLabel("Original frame boundary")
+        self._boundary_legend = QLabel(
+            '<span style="background-color: #1a1a1a; color: #00FFFF; padding: 0 3px;">&#9632;</span> '
+            "Original frame boundary"
+        )
         self._boundary_legend.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._boundary_legend.setStyleSheet("color: #00FFFF;")  # Cyan to match boundary
         self._boundary_legend.hide()
         video_layout.addWidget(self._boundary_legend)
 
@@ -616,7 +637,7 @@ class IntrinsicCalibrationWidget(QWidget):
         controls.addStretch()  # Push controls to center
 
         self._calibrate_btn = QPushButton("Calibrate")
-        self._calibrate_btn.setStyleSheet(Styles.PRIMARY_BUTTON)
+        apply_style(self._calibrate_btn, Style.PRIMARY_BUTTON)
         self._calibrate_btn.clicked.connect(self._on_calibrate_clicked)
         controls.addWidget(self._calibrate_btn)
 
@@ -633,7 +654,7 @@ class IntrinsicCalibrationWidget(QWidget):
         self._error_label.setObjectName("calibrationErrorLabel")
         self._error_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._error_label.setWordWrap(True)
-        self._error_label.setStyleSheet(f"color: {Colors.ERROR};")
+        apply_style(self._error_label, Style.ERROR_TEXT)
         self._error_label.hide()
         video_layout.addWidget(self._error_label)
 

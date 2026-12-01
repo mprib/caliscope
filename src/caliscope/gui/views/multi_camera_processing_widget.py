@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from caliscope.gui.theme import Styles
+from caliscope.gui.theme import Style, apply_style
 from caliscope.gui.views.camera_thumbnail_card import CameraThumbnailCard
 from caliscope.gui.widgets.coverage_heatmap import CoverageHeatmapWidget
 from caliscope.gui.widgets.structural_warnings import StructuralWarningsWidget
@@ -127,7 +127,7 @@ class MultiCameraProcessingWidget(QWidget):
         button_row.addStretch()
         self._action_btn = QPushButton("Start Processing")
         self._action_btn.setObjectName("processingActionButton")
-        self._action_btn.setStyleSheet(Styles.PRIMARY_BUTTON)
+        apply_style(self._action_btn, Style.PRIMARY_BUTTON)
         self._action_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._action_btn.clicked.connect(self._on_action_clicked)
         button_row.addWidget(self._action_btn)
@@ -148,7 +148,8 @@ class MultiCameraProcessingWidget(QWidget):
 
         self._progress_label = QLabel("Ready")
         self._progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._progress_label.setStyleSheet("color: #888; font-size: 12px;")
+        apply_style(self._progress_label, Style.MUTED_TEXT)
+        self._progress_label.setStyleSheet("font-size: 12px;")
         progress_layout.addWidget(self._progress_label)
 
         controls_layout.addWidget(self._progress_container)
@@ -158,12 +159,7 @@ class MultiCameraProcessingWidget(QWidget):
 
         # === Right side: Coverage Summary (always visible) ===
         self._coverage_container = QFrame()
-        self._coverage_container.setStyleSheet("""
-            QFrame {
-                background-color: #1e1e1e;
-                border-radius: 4px;
-            }
-        """)
+        apply_style(self._coverage_container, Style.CARD)
         coverage_layout = QVBoxLayout(self._coverage_container)
         coverage_layout.setContentsMargins(16, 16, 16, 16)
 
@@ -184,7 +180,8 @@ class MultiCameraProcessingWidget(QWidget):
         placeholder_layout.addStretch()
         placeholder_text = QLabel("Process video to see\ncamera coverage analysis")
         placeholder_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        placeholder_text.setStyleSheet("color: #666; font-size: 12px; background: transparent;")
+        apply_style(placeholder_text, Style.MUTED_TEXT)
+        placeholder_text.setStyleSheet("font-size: 12px; background: transparent;")
         placeholder_layout.addWidget(placeholder_text)
         placeholder_layout.addStretch()
         coverage_layout.addWidget(self._coverage_placeholder)
@@ -198,7 +195,8 @@ class MultiCameraProcessingWidget(QWidget):
         heatmap_layout = QVBoxLayout()
         heatmap_label = QLabel("Shared Point Observations")
         heatmap_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        heatmap_label.setStyleSheet("color: #888; font-size: 11px; background: transparent;")
+        apply_style(heatmap_label, Style.MUTED_TEXT)
+        heatmap_label.setStyleSheet("font-size: 11px; background: transparent;")
         heatmap_layout.addWidget(heatmap_label)
 
         self._coverage_heatmap = CoverageHeatmapWidget()

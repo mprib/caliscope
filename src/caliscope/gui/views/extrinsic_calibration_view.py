@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -41,7 +41,7 @@ from caliscope.gui.presenters.extrinsic_calibration_presenter import (
     ExtrinsicCalibrationState,
     OriginOption,
 )
-from caliscope.gui.theme import Colors, Styles, Typography
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens, get_theme_manager
 from caliscope.gui.view_models.playback_view_model import PlaybackViewModel
 from caliscope.gui.widgets.calibration_quality_tabs import CalibrationQualityTabs
 from caliscope.gui.widgets.calibration_step_strip import CalibrationStepStrip
@@ -147,10 +147,8 @@ class ExtrinsicCalibrationView(QWidget):
         # Placeholder shown until visualization widget is created
         self._viz_placeholder = QLabel("Run calibration to see 3D visualization")
         self._viz_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._viz_placeholder.setStyleSheet(
-            f"QLabel {{ color: {Colors.TEXT_MUTED}; font-size: 14px; "
-            f"background-color: {Colors.SURFACE}; border: 1px dashed {Colors.BORDER}; border-radius: 4px; }}"
-        )
+        apply_style(self._viz_placeholder, Style.PLACEHOLDER_BOX)
+        self._viz_placeholder.setStyleSheet("font-size: 14px;")
         self._viz_placeholder.setFixedHeight(150)
         viz_layout.addWidget(self._viz_placeholder)
         layout.addWidget(viz_container, stretch=1)
@@ -177,7 +175,7 @@ class ExtrinsicCalibrationView(QWidget):
         self._frame_slider.setMinimum(0)
         self._frame_slider.setMaximum(0)
         self._frame_slider.setEnabled(False)
-        self._frame_slider.setStyleSheet(Styles.SLIDER)
+        apply_style(self._frame_slider, Style.PRIMARY_SLIDER)
         grid.addWidget(self._frame_slider, 0, 0)
 
         self._frame_display = QLabel("0 / 0")
@@ -264,7 +262,7 @@ class ExtrinsicCalibrationView(QWidget):
         action_row.setSpacing(8)
 
         self._action_btn = QPushButton("Calibrate")
-        self._action_btn.setStyleSheet(Styles.PRIMARY_BUTTON)
+        apply_style(self._action_btn, Style.PRIMARY_BUTTON)
         action_row.addWidget(self._action_btn)
 
         self._progress_bar = QProgressBar()
@@ -281,7 +279,7 @@ class ExtrinsicCalibrationView(QWidget):
         self._error_label = QLabel("")
         self._error_label.setObjectName("calibrationErrorLabel")
         self._error_label.setWordWrap(True)
-        self._error_label.setStyleSheet(f"color: {Colors.ERROR};")
+        apply_style(self._error_label, Style.ERROR_TEXT)
         self._error_label.hide()
         layout.addWidget(self._error_label)
 
@@ -295,7 +293,7 @@ class ExtrinsicCalibrationView(QWidget):
         layout.setSpacing(6)
 
         header = QLabel("Origin")
-        header.setStyleSheet(Typography.SECTION_HEADER)
+        apply_style(header, Style.SECTION_HEADER)
         layout.addWidget(header)
 
         combo_row = QHBoxLayout()
@@ -304,17 +302,17 @@ class ExtrinsicCalibrationView(QWidget):
         self._origin_combo = QComboBox()
         combo_row.addWidget(self._origin_combo, stretch=1)
         self._set_origin_btn = QPushButton("Set Origin")
-        self._set_origin_btn.setStyleSheet(Styles.GHOST_BUTTON)
+        apply_style(self._set_origin_btn, Style.GHOST_BUTTON)
         combo_row.addWidget(self._set_origin_btn)
         layout.addLayout(combo_row)
 
         self._origin_hint = QLabel()
-        self._origin_hint.setStyleSheet(Typography.HELPER_TEXT)
+        apply_style(self._origin_hint, Style.HELPER_TEXT)
         self._origin_hint.hide()
         layout.addWidget(self._origin_hint)
 
         self._origin_label = QLabel("Origin: not set")
-        self._origin_label.setStyleSheet(f"color: {Colors.TEXT_MUTED};")
+        apply_style(self._origin_label, Style.MUTED_TEXT)
         layout.addWidget(self._origin_label)
 
         rotate_row = QHBoxLayout()
@@ -339,25 +337,38 @@ class ExtrinsicCalibrationView(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(4)
 
-        # Rotation data: (label, axis, degrees, row, col, bg_color, hover_color)
+        # Rotation data: (label, axis, degrees, row, col, bg_color, hover_color, pressed_color)
+        # Darkened RGB fills verified >= 4.5:1 against #ffffff across base/hover/pressed states.
         rotation_data = [
-            ("X+", "x", 90, 0, 0, "#cc3333", "#ff4444"),  # Red
-            ("Y+", "y", 90, 0, 1, "#33aa33", "#44cc44"),  # Green
-            ("Z+", "z", 90, 0, 2, "#3366cc", "#4488ff"),  # Blue
-            ("X-", "x", -90, 1, 0, "#cc3333", "#ff4444"),  # Red
-            ("Y-", "y", -90, 1, 1, "#33aa33", "#44cc44"),  # Green
-            ("Z-", "z", -90, 1, 2, "#3366cc", "#4488ff"),  # Blue
+            ("X+", "x", 90, 0, 0, "#B71C1C", "#C62828", "#8E1414"),
+            ("Y+", "y", 90, 0, 1, "#256628", "#2E7D32", "#1B4D1E"),
+            ("Z+", "z", 90, 0, 2, "#1565C0", "#1976D2", "#0D47A1"),
+            ("X-", "x", -90, 1, 0, "#B71C1C", "#C62828", "#8E1414"),
+            ("Y-", "y", -90, 1, 1, "#256628", "#2E7D32", "#1B4D1E"),
+            ("Z-", "z", -90, 1, 2, "#1565C0", "#1976D2", "#0D47A1"),
         ]
 
         self._rotation_btns: list[QPushButton] = []
-        for label, axis, degrees, row, col, bg_color, hover_color in rotation_data:
+        self._rotation_btn_specs: list[tuple[QPushButton, str, str, str]] = []
+        for label, axis, degrees, row, col, bg_color, hover_color, pressed_color in rotation_data:
             btn = QPushButton(label)
             btn.setFixedSize(36, 28)
+            btn.clicked.connect(lambda checked, a=axis, d=degrees: self._on_rotate_clicked(a, d))
+            grid.addWidget(btn, row, col)
+            self._rotation_btns.append(btn)
+            self._rotation_btn_specs.append((btn, bg_color, hover_color, pressed_color))
+
+        self._apply_rotation_button_styles(current_tokens())
+        return widget
+
+    def _apply_rotation_button_styles(self, tokens: ThemeTokens) -> None:
+        """Apply axis rotation button colors with theme-aware disabled states."""
+        for btn, bg_color, hover_color, pressed_color in self._rotation_btn_specs:
             btn.setStyleSheet(
                 f"""
                 QPushButton {{
                     background-color: {bg_color};
-                    color: white;
+                    color: #ffffff;
                     border: none;
                     border-radius: 3px;
                     font-weight: bold;
@@ -366,17 +377,20 @@ class ExtrinsicCalibrationView(QWidget):
                 QPushButton:hover {{
                     background-color: {hover_color};
                 }}
+                QPushButton:pressed {{
+                    background-color: {pressed_color};
+                }}
                 QPushButton:disabled {{
-                    background-color: #555;
-                    color: #888;
+                    background-color: {tokens.surface_sunken};
+                    color: {tokens.text_disabled};
                 }}
                 """
             )
-            btn.clicked.connect(lambda checked, a=axis, d=degrees: self._on_rotate_clicked(a, d))
-            grid.addWidget(btn, row, col)
-            self._rotation_btns.append(btn)
 
-        return widget
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Refresh axis rotation button disabled colors on live theme switch."""
+        self._apply_rotation_button_styles(tokens)
 
     def _create_filter_row(self) -> QWidget:
         """Create filter controls row (at bottom)."""
@@ -386,7 +400,7 @@ class ExtrinsicCalibrationView(QWidget):
         layout.setSpacing(8)
 
         filter_label = QLabel("Filter Outliers:")
-        filter_label.setStyleSheet("font-weight: bold; color: #aaa;")
+        apply_style(filter_label, Style.SECTION_HEADER)
         layout.addWidget(filter_label)
 
         layout.addWidget(QLabel("Mode:"))
@@ -405,13 +419,13 @@ class ExtrinsicCalibrationView(QWidget):
         layout.addWidget(self._filter_value)
 
         self._filter_apply_btn = QPushButton("Apply")
-        self._filter_apply_btn.setStyleSheet(Styles.GHOST_BUTTON)
+        apply_style(self._filter_apply_btn, Style.GHOST_BUTTON)
         layout.addWidget(self._filter_apply_btn)
 
         layout.addSpacing(8)
 
         self._filter_preview_label = QLabel("Removes > ?.?? px")
-        self._filter_preview_label.setStyleSheet("color: #888; font-style: italic;")
+        apply_style(self._filter_preview_label, Style.HELPER_TEXT)
         layout.addWidget(self._filter_preview_label)
 
         layout.addStretch()
@@ -455,6 +469,10 @@ class ExtrinsicCalibrationView(QWidget):
 
         # Workflow strip navigation bubbles up to whoever owns this view
         self._step_strip.navigation_requested.connect(self.navigation_requested)
+
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     # -------------------------------------------------------------------------
     # State-Driven UI

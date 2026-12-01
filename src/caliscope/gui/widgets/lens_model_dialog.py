@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from caliscope.cameras.camera_array import CameraData
 from caliscope.gui.lens_model_visualizer import LensModelVisualizer
+from caliscope.gui.theme import Style, apply_style
 from caliscope.recording.frame_source import FrameSource
 from caliscope.task_manager.task_manager import TaskManager
 
@@ -124,7 +125,8 @@ class LensModelDialog(QDialog):
         # Depth ratio info row
         info_row = QHBoxLayout()
         self._depth_ratio_label = QLabel("Depth ratio: —")
-        self._depth_ratio_label.setStyleSheet("color: #888; font-size: 11px;")
+        apply_style(self._depth_ratio_label, Style.MUTED_TEXT)
+        self._depth_ratio_label.setStyleSheet("font-size: 11px;")
         info_row.addWidget(self._depth_ratio_label)
         info_row.addStretch()
         layout.addLayout(info_row)
@@ -134,12 +136,12 @@ class LensModelDialog(QDialog):
         self._before_label = QLabel("Before")
         self._before_label.setObjectName("lensBeforeLabel")
         self._before_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._before_label.setStyleSheet("background-color: #1a1a1a; border: 1px solid #333;")
+        apply_style(self._before_label, Style.MEDIA_SURFACE)
         self._before_label.setMinimumHeight(250)
 
         self._after_label = QLabel("After")
         self._after_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._after_label.setStyleSheet("background-color: #1a1a1a; border: 1px solid #333;")
+        apply_style(self._after_label, Style.MEDIA_SURFACE)
         self._after_label.setMinimumHeight(250)
 
         images_row.addWidget(self._before_label)
@@ -150,10 +152,12 @@ class LensModelDialog(QDialog):
         caption_row = QHBoxLayout()
         before_cap = QLabel("Original")
         before_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        before_cap.setStyleSheet("color: #888; font-size: 11px;")
+        apply_style(before_cap, Style.MUTED_TEXT)
+        before_cap.setStyleSheet("font-size: 11px;")
         after_cap = QLabel("Undistorted")
         after_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        after_cap.setStyleSheet("color: #888; font-size: 11px;")
+        apply_style(after_cap, Style.MUTED_TEXT)
+        after_cap.setStyleSheet("font-size: 11px;")
         caption_row.addWidget(before_cap)
         caption_row.addWidget(after_cap)
         layout.addLayout(caption_row)

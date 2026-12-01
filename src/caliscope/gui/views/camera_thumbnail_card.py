@@ -7,8 +7,8 @@ for rotation requests — does not interact with presenter directly.
 from typing import TYPE_CHECKING
 
 import cv2
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QSize, Qt, Signal, Slot
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -20,36 +20,13 @@ from PySide6.QtWidgets import (
 )
 from numpy.typing import NDArray
 
-from caliscope.gui import ICONS_DIR
+from caliscope.gui.icons import load_tinted_icon
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens, get_theme_manager
 from caliscope.gui.utils.frame_display import cv2_to_qlabel
 from caliscope.trackers.helper import apply_rotation
 
 if TYPE_CHECKING:
     from caliscope.packets import PointPacket
-
-# Rotation button style with blue-grey tint for visibility.
-# Uses 'color' property to set icon color via SVG currentColor inheritance.
-ROTATION_BUTTON_STYLE = """
-    QToolButton {
-        background-color: #3a4a5a;
-        border: 1px solid #4a5a6a;
-        border-radius: 4px;
-        padding: 4px;
-        color: #aabbcc;
-    }
-    QToolButton:hover {
-        background-color: #4a5a6a;
-        border-color: #5a6a7a;
-    }
-    QToolButton:pressed {
-        background-color: #2a3a4a;
-    }
-    QToolButton:disabled {
-        background-color: #333;
-        border-color: #444;
-        color: #555;
-    }
-"""
 
 
 class CameraThumbnailCard(QFrame):
@@ -63,7 +40,7 @@ class CameraThumbnailCard(QFrame):
     rotate_requested = Signal(int, int)  # (cam_id, direction)
 
     THUMBNAIL_SIZE = 280  # pixels (larger for better visibility)
-    ICON_SIZE = 20  # pixels for rotation button icons
+    ICON_SIZE = 16  # pixels for rotation button icons
     BUTTON_SIZE = 32  # pixels for rotation button clickable area
 
     def __init__(self, cam_id: int, parent: QWidget | None = None) -> None:
@@ -73,6 +50,9 @@ class CameraThumbnailCard(QFrame):
         self._rotation_count = 0
 
         self._setup_ui()
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _setup_ui(self) -> None:
         """Build the card layout."""
@@ -91,7 +71,7 @@ class CameraThumbnailCard(QFrame):
         self._thumbnail_label.setObjectName("thumbnailLabel")
         self._thumbnail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._thumbnail_label.setMinimumSize(self.THUMBNAIL_SIZE, self.THUMBNAIL_SIZE)
-        self._thumbnail_label.setStyleSheet("background-color: #1a1a1a; color: #888;")
+        apply_style(self._thumbnail_label, Style.MEDIA_SURFACE)
         layout.addWidget(self._thumbnail_label)
 
         # Compact rotation controls with icons
@@ -100,31 +80,51 @@ class CameraThumbnailCard(QFrame):
         rotation_row.addStretch()
 
         self._rotate_left_btn = QToolButton()
-        self._rotate_left_btn.setIcon(QIcon(str(ICONS_DIR / "rotate-camera-left.svg")))
-        self._rotate_left_btn.setIconSize(
-            self._rotate_left_btn.iconSize().scaled(self.ICON_SIZE, self.ICON_SIZE, Qt.AspectRatioMode.KeepAspectRatio)
-        )
+        self._rotate_left_btn.setIconSize(QSize(self.ICON_SIZE, self.ICON_SIZE))
         self._rotate_left_btn.setToolTip("Rotate counter-clockwise")
         self._rotate_left_btn.setFixedSize(self.BUTTON_SIZE, self.BUTTON_SIZE)
-        self._rotate_left_btn.setStyleSheet(ROTATION_BUTTON_STYLE)
+        apply_style(self._rotate_left_btn, Style.ROTATION_BUTTON)
         self._rotate_left_btn.clicked.connect(lambda: self._on_rotate_clicked(-1))
         rotation_row.addWidget(self._rotate_left_btn)
 
         rotation_row.addSpacing(8)  # Gap between buttons
 
         self._rotate_right_btn = QToolButton()
-        self._rotate_right_btn.setIcon(QIcon(str(ICONS_DIR / "rotate-camera-right.svg")))
-        self._rotate_right_btn.setIconSize(
-            self._rotate_right_btn.iconSize().scaled(self.ICON_SIZE, self.ICON_SIZE, Qt.AspectRatioMode.KeepAspectRatio)
-        )
+        self._rotate_right_btn.setIconSize(QSize(self.ICON_SIZE, self.ICON_SIZE))
         self._rotate_right_btn.setToolTip("Rotate clockwise")
         self._rotate_right_btn.setFixedSize(self.BUTTON_SIZE, self.BUTTON_SIZE)
-        self._rotate_right_btn.setStyleSheet(ROTATION_BUTTON_STYLE)
+        apply_style(self._rotate_right_btn, Style.ROTATION_BUTTON)
         self._rotate_right_btn.clicked.connect(lambda: self._on_rotate_clicked(+1))
         rotation_row.addWidget(self._rotate_right_btn)
 
+        self._apply_icons(current_tokens())
+
         rotation_row.addStretch()
         layout.addLayout(rotation_row)
+
+    def _apply_icons(self, tokens: ThemeTokens) -> None:
+        """Render rotation button icons tinted for the active theme."""
+        self._rotate_left_btn.setIcon(
+            load_tinted_icon(
+                "rotate-camera-left.svg",
+                tokens.text_primary,
+                size=self.ICON_SIZE,
+                disabled_color=tokens.text_disabled,
+            )
+        )
+        self._rotate_right_btn.setIcon(
+            load_tinted_icon(
+                "rotate-camera-right.svg",
+                tokens.text_primary,
+                size=self.ICON_SIZE,
+                disabled_color=tokens.text_disabled,
+            )
+        )
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        """Re-tint rotation icons when theme changes."""
+        self._apply_icons(tokens)
 
     @property
     def cam_id(self) -> int:

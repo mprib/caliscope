@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt, Signal
-from PySide6.QtGui import QPalette
+from PySide6.QtCore import QByteArray, Qt, Signal, Slot
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -17,8 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from caliscope.gui import ICONS_DIR
-from caliscope.gui.theme import Colors, Styles
+from caliscope.gui.icons import load_tinted_svg_bytes
+from caliscope.gui.theme import Style, ThemeTokens, apply_style, current_tokens, get_theme_manager
 from caliscope.gui.widgets.link_label import LinkLabel
 
 _MAX_RECENT = 8
@@ -33,6 +32,9 @@ class WelcomeWidget(QWidget):
         self._recent_projects = recent_projects[:_MAX_RECENT]
         self._interactive_widgets: list[QWidget] = []
         self._setup_ui()
+        theme_manager = get_theme_manager()
+        if theme_manager is not None:
+            theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _setup_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -45,27 +47,27 @@ class WelcomeWidget(QWidget):
         outer.addLayout(column)
 
         # --- App icon ---
-        icon_widget = self._build_icon()
-        column.addWidget(icon_widget, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self._icon_widget = self._build_icon()
+        column.addWidget(self._icon_widget, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         # --- Title ---
         title = QLabel("Caliscope")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        window_text = self.palette().color(QPalette.ColorRole.WindowText).name()
-        title.setStyleSheet(f"font-size: 28px; font-weight: bold; color: {window_text};")
+        title.setStyleSheet("font-size: 28px; font-weight: bold;")
         column.addWidget(title)
 
         # --- Subtitle ---
         subtitle = QLabel("Multicamera Calibration for Motion Capture Workflows")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        subtitle.setStyleSheet(f"font-size: 13px; color: {window_text};")
+        apply_style(subtitle, Style.MUTED_TEXT)
+        subtitle.setStyleSheet("font-size: 13px;")
         column.addWidget(subtitle)
 
         column.addSpacing(16)
 
         # --- Primary button ---
         self._open_button = QPushButton("New / Open Project…")
-        self._open_button.setStyleSheet(Styles.PRIMARY_BUTTON)
+        apply_style(self._open_button, Style.PRIMARY_BUTTON)
         self._open_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._open_button.clicked.connect(self.open_project_requested)
         self._interactive_widgets.append(self._open_button)
@@ -80,9 +82,7 @@ class WelcomeWidget(QWidget):
         recents_layout.setSpacing(4)
 
         recents_header = QLabel("Recent Projects")
-        recents_header.setStyleSheet(
-            f"font-weight: bold; font-size: 12px; color: {self.palette().color(QPalette.ColorRole.WindowText).name()};"
-        )
+        apply_style(recents_header, Style.SECTION_HEADER)
         recents_layout.addWidget(recents_header)
 
         self._recent_links: list[LinkLabel] = []
@@ -103,8 +103,8 @@ class WelcomeWidget(QWidget):
 
             parent_display = str(p.parent).replace(str(Path.home()), "~")
             dimmed = QLabel(parent_display)
-            placeholder_color = self.palette().color(QPalette.ColorRole.PlaceholderText).name()
-            dimmed.setStyleSheet(f"font-size: 13px; color: {placeholder_color};")
+            apply_style(dimmed, Style.MUTED_TEXT)
+            dimmed.setStyleSheet("font-size: 13px;")
             row.addWidget(dimmed)
             row.addStretch()
 
@@ -139,7 +139,8 @@ class WelcomeWidget(QWidget):
             helper.setAlignment(Qt.AlignmentFlag.AlignCenter)
             helper.setWordWrap(True)
             helper.setMaximumWidth(350)
-            helper.setStyleSheet(f"font-size: 11px; color: {window_text};")
+            apply_style(helper, Style.HELPER_TEXT)
+            helper.setStyleSheet("font-size: 11px;")
             column.addWidget(helper, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         outer.addStretch(1)
@@ -152,20 +153,19 @@ class WelcomeWidget(QWidget):
         self._open_button.setFocus()
 
     def _build_icon(self) -> QSvgWidget:
-        svg_path = ICONS_DIR / "box3d-center.svg"
-        svg_text = svg_path.read_text()
-        text_color = self.palette().color(QPalette.ColorRole.WindowText).name()
-        svg_text = svg_text.replace("#000000", text_color)
         icon = QSvgWidget()
         icon.setFixedSize(96, 96)
-        icon.load(QByteArray(svg_text.encode()))
+        icon.load(QByteArray(load_tinted_svg_bytes("box3d-center.svg", current_tokens().text_primary)))
         return icon
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        self._icon_widget.load(QByteArray(load_tinted_svg_bytes("box3d-center.svg", tokens.text_primary)))
 
     def set_loading(self, project_path: str) -> None:
         folder_name = Path(project_path).name
         self._status_label.setText(f"Loading {folder_name}…")
-        window_text = self.palette().color(QPalette.ColorRole.WindowText).name()
-        self._status_label.setStyleSheet(f"color: {window_text};")
+        apply_style(self._status_label, Style.MUTED_TEXT)
         self._status_label.show()
         self._progress_bar.show()
         self._recents_container.hide()
@@ -174,7 +174,7 @@ class WelcomeWidget(QWidget):
 
     def set_error(self, message: str) -> None:
         self._status_label.setText(f"Couldn't open this project — {message}")
-        self._status_label.setStyleSheet(f"color: {Colors.ERROR};")
+        apply_style(self._status_label, Style.ERROR_TEXT)
         self._status_label.show()
         self._progress_bar.hide()
         if self._recent_projects:

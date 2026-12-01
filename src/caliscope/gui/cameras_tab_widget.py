@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from caliscope.core.calibrate_intrinsics import IntrinsicCalibrationOutput
-from caliscope.gui.theme import Colors
+from caliscope.gui.theme import Style, apply_style
 from caliscope.gui.utils.chessboard_preview import render_chessboard_pixmap
 from caliscope.gui.utils.charuco_preview import render_charuco_pixmap
 from caliscope.gui.utils.spinbox_utils import setup_spinbox_sizing
@@ -109,19 +109,19 @@ class CamerasTabWidget(QWidget):
         self._pattern_preview = QLabel()
         self._pattern_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._pattern_preview.setMaximumHeight(160)
-        self._pattern_preview.setStyleSheet(
-            f"QLabel {{ background-color: {Colors.SURFACE}; border: 1px solid {Colors.BORDER}; border-radius: 4px; }}"
-        )
+        apply_style(self._pattern_preview, Style.MEDIA_SURFACE)
         left_layout.addWidget(self._pattern_preview)
 
         self._pattern_info = QLabel()
         self._pattern_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._pattern_info.setStyleSheet("color: #888; font-size: 11px;")
+        apply_style(self._pattern_info, Style.MUTED_TEXT)
+        self._pattern_info.setStyleSheet("font-size: 11px;")
         left_layout.addWidget(self._pattern_info)
 
         # Frame skip control (global for all cameras)
         frame_skip_label = QLabel("Process every")
-        frame_skip_label.setStyleSheet("color: #aaa; font-size: 11px;")
+        apply_style(frame_skip_label, Style.MUTED_TEXT)
+        frame_skip_label.setStyleSheet("font-size: 11px;")
         left_layout.addWidget(frame_skip_label)
 
         self._frame_skip_spin = QSpinBox()
@@ -145,7 +145,8 @@ class CamerasTabWidget(QWidget):
 
         self._message_label = QLabel("Select a camera to begin calibration")
         self._message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._message_label.setStyleSheet("color: #888; font-size: 14px;")
+        apply_style(self._message_label, Style.MUTED_TEXT)
+        self._message_label.setStyleSheet("font-size: 14px;")
         self._content_layout.addWidget(self._message_label)
 
         self._splitter.addWidget(self._content_container)

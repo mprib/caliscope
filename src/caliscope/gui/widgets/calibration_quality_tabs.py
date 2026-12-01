@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from caliscope.gui.presenters.extrinsic_calibration_presenter import CalibrationQualityData
-from caliscope.gui.theme import Colors, Styles
+from caliscope.gui.theme import Style, apply_style
 
 CAMERA_COLUMN_TOOLTIPS = {
     1: "Number of 2D point observations for this camera across all frames",
@@ -92,34 +93,34 @@ class CalibrationQualityTabs(QWidget):
         headline_row.addWidget(self._rmse_label)
 
         desc = QLabel("reprojection RMSE")
-        desc.setStyleSheet(f"color: {Colors.TEXT_MUTED}; font-size: 11px; padding-top: 4px;")
+        apply_style(desc, Style.MUTED_TEXT)
+        desc.setStyleSheet("font-size: 11px; padding-top: 4px;")
         headline_row.addWidget(desc)
 
         headline_row.addSpacing(16)
 
         self._meta_label = QLabel()
-        self._meta_label.setStyleSheet(f"color: {Colors.TEXT_MUTED}; font-size: 11px; padding-top: 4px;")
+        apply_style(self._meta_label, Style.MUTED_TEXT)
+        self._meta_label.setStyleSheet("font-size: 11px; padding-top: 4px;")
         headline_row.addWidget(self._meta_label)
 
         headline_row.addStretch()
         layout.addLayout(headline_row)
 
         self._distance_error_label = QLabel()
-        self._distance_error_label.setStyleSheet(f"color: {Colors.TEXT_SECONDARY};")
+        apply_style(self._distance_error_label, Style.SECONDARY_TEXT)
         layout.addWidget(self._distance_error_label)
         self._distance_error_label.hide()
 
         self._breakdown_label = QLabel()
-        self._breakdown_label.setStyleSheet(f"color: {Colors.TEXT_MUTED};")
+        apply_style(self._breakdown_label, Style.MUTED_TEXT)
         layout.addWidget(self._breakdown_label)
         self._breakdown_label.hide()
 
-        self._warnings_band = QWidget()
-        self._warnings_band.setStyleSheet(
-            f"background-color: rgba(255, 160, 0, 0.08); border-left: 3px solid {Colors.WARNING}; padding: 8px 12px;"
-        )
+        self._warnings_band = QFrame()
+        apply_style(self._warnings_band, Style.WARNING_BAND)
         self._warnings_layout = QVBoxLayout(self._warnings_band)
-        self._warnings_layout.setContentsMargins(12, 4, 4, 4)
+        self._warnings_layout.setContentsMargins(12, 8, 12, 8)
         self._warnings_layout.setSpacing(2)
         layout.addWidget(self._warnings_band)
         self._warnings_band.hide()
@@ -127,7 +128,8 @@ class CalibrationQualityTabs(QWidget):
         layout.addStretch()
 
         self._footer_label = QLabel()
-        self._footer_label.setStyleSheet(f"color: {Colors.TEXT_MUTED}; font-size: 11px;")
+        apply_style(self._footer_label, Style.MUTED_TEXT)
+        self._footer_label.setStyleSheet("font-size: 11px;")
         layout.addWidget(self._footer_label)
 
         return tab
@@ -179,7 +181,7 @@ class CalibrationQualityTabs(QWidget):
 
         for warning in warnings:
             label = QLabel(warning)
-            label.setStyleSheet(f"color: {Colors.WARNING}; background: transparent;")
+            apply_style(label, Style.WARNING_TEXT)
             label.setWordWrap(True)
             self._warnings_layout.addWidget(label)
         self._warnings_band.show()
@@ -197,7 +199,7 @@ class CalibrationQualityTabs(QWidget):
         header_row = QHBoxLayout()
         header_row.addStretch()
         self._view_coverage_btn = QPushButton("View Coverage…")
-        self._view_coverage_btn.setStyleSheet(Styles.GHOST_BUTTON)
+        apply_style(self._view_coverage_btn, Style.GHOST_BUTTON)
         self._view_coverage_btn.clicked.connect(self.view_coverage_requested)
         header_row.addWidget(self._view_coverage_btn)
         layout.addLayout(header_row)
@@ -225,7 +227,7 @@ class CalibrationQualityTabs(QWidget):
             if item is not None:
                 item.setToolTip(tip)
 
-        self._apply_table_style(self._camera_table)
+        apply_style(self._camera_table, Style.QUALITY_TABLE)
         layout.addWidget(self._camera_table)
         layout.addStretch()
 
@@ -305,7 +307,7 @@ class CalibrationQualityTabs(QWidget):
             if item is not None:
                 item.setToolTip(tip)
 
-        self._apply_table_style(self._marker_table)
+        apply_style(self._marker_table, Style.QUALITY_TABLE)
         layout.addWidget(self._marker_table)
         layout.addStretch()
 
@@ -369,18 +371,3 @@ class CalibrationQualityTabs(QWidget):
         (greyed out via Qt's disabled styling) rather than being cleared.
         """
         self._tab_widget.setEnabled(not disabled)
-
-    def _apply_table_style(self, table: QTableWidget) -> None:
-        table.setStyleSheet(f"""
-            QTableWidget {{
-                background-color: {Colors.SURFACE_DARK};
-                border: none;
-                gridline-color: {Colors.BORDER_SUBTLE};
-            }}
-            QHeaderView::section {{
-                background-color: #252525;
-                border: none;
-                border-bottom: 1px solid {Colors.BORDER_SUBTLE};
-                padding: 4px;
-            }}
-        """)

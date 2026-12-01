@@ -48,6 +48,7 @@ def view_capture_volume(
         try:
             from caliscope.gui.gc_confinement import disable as disable_gc, enable
             from caliscope.gui.geometry.wireframe import wireframe_segments_from_view
+            from caliscope.gui.theme import bootstrap_theme
             from caliscope.gui.view_models.playback_view_model import PlaybackViewModel
             from caliscope.gui.widgets.qt3d_playback_widget import Qt3DPlaybackWidget, opengl_available
         except ImportError as error:
@@ -55,6 +56,8 @@ def view_capture_volume(
                 "The capture-volume viewer requires the GUI dependencies. "
                 "Install Caliscope with `pip install caliscope[gui]`."
             ) from error
+
+        bootstrap_theme(app)
 
         if not opengl_available():
             raise RuntimeError(

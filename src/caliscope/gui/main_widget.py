@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import rtoml
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QIcon
+from PySide6.QtCore import QTimer, Slot
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -22,8 +22,16 @@ from PySide6.QtWidgets import (
 )
 
 from caliscope import APP_SETTINGS_PATH, LOG_DIR
-from caliscope.gui import ICONS_DIR
+from caliscope.gui.icons import load_tinted_icon
 from caliscope.gui.tab_names import TabName
+from caliscope.gui.theme import (
+    ThemeMode,
+    ThemeTokens,
+    bootstrap_theme,
+    current_tokens,
+    get_theme_manager,
+    parse_theme_mode,
+)
 from caliscope.gui.widgets.welcome_widget import WelcomeWidget
 
 if TYPE_CHECKING:
@@ -43,11 +51,15 @@ class MainWindow(QMainWindow):
         self._build_generation: int = 0
 
         self.setWindowTitle("Caliscope")
-        self.setWindowIcon(QIcon(str(ICONS_DIR / "box3d-center.svg")))
+        self._apply_window_icon(current_tokens())
         self.setMinimumSize(500, 500)
 
         self.build_menus()
         self.connect_menu_actions()
+
+        manager = get_theme_manager()
+        if manager is not None:
+            manager.theme_changed.connect(self._on_theme_changed)
 
         welcome = WelcomeWidget(self.recent_projects())
         welcome.open_project_requested.connect(self.create_new_project_folder)
@@ -135,10 +147,59 @@ class MainWindow(QMainWindow):
         self.file_menu.addMenu(self.open_recent_project_submenu)
         ###################################################################
 
-        self.open_log_directory_action = QAction("Open Log Directory")
+        self.open_log_directory_action = QAction("Open Log Directory", self)
         self.file_menu.addAction(self.open_log_directory_action)
         self.exit_pyxy3d_action = QAction("Exit", self)
         self.file_menu.addAction(self.exit_pyxy3d_action)
+
+        # View Menu
+        self.view_menu = self.menu.addMenu("&View")
+        self.theme_submenu = QMenu("Theme", self)
+        self.theme_action_group = QActionGroup(self)
+        self.theme_action_group.setExclusive(True)
+
+        manager = get_theme_manager()
+        active_mode = manager.mode if manager is not None else parse_theme_mode(self.app_settings.get("theme"))
+        self.theme_actions: dict[ThemeMode, QAction] = {}
+        for mode, label in (
+            (ThemeMode.SYSTEM, "System"),
+            (ThemeMode.LIGHT, "Light"),
+            (ThemeMode.DARK, "Dark"),
+        ):
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setData(mode)
+            action.setChecked(mode == active_mode)
+            self.theme_action_group.addAction(action)
+            self.theme_submenu.addAction(action)
+            self.theme_actions[mode] = action
+
+        self.view_menu.addMenu(self.theme_submenu)
+        self.theme_action_group.triggered.connect(self._on_theme_action_triggered)
+
+    def _apply_window_icon(self, tokens: ThemeTokens) -> None:
+        self.setWindowIcon(load_tinted_icon("box3d-center.svg", tokens.primary, size=64))
+
+    @Slot(object)
+    def _on_theme_changed(self, tokens: ThemeTokens) -> None:
+        self._apply_window_icon(tokens)
+
+    @Slot(QAction)
+    def _on_theme_action_triggered(self, action: QAction) -> None:
+        raw_mode = action.data()
+        if not isinstance(raw_mode, (str, ThemeMode)):
+            return
+        mode = parse_theme_mode(raw_mode)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            manager = get_theme_manager()
+            if manager is None:
+                manager = bootstrap_theme(app, mode=mode)
+                manager.theme_changed.connect(self._on_theme_changed)
+            else:
+                manager.set_mode(mode)
+        self.app_settings["theme"] = mode.value
+        self.update_app_settings()
 
     def build_central_tabs(self, gen: int) -> None:
         # Same invalidation contract as _build_next_deferred_tab: a relaunch or
@@ -479,6 +540,7 @@ def launch_main(workspace: str | None = None):
     from caliscope.gui.gc_confinement import disable, enable
 
     app = QApplication(sys.argv)
+    bootstrap_theme(app)
     gc_timer = enable()  # after QApplication, before any Qt3D widgets
     window = MainWindow()
     window.show()

@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from caliscope.core.scale_accuracy import VolumetricScaleReport
-from caliscope.gui.theme import Colors
+from caliscope.gui.theme import ThemeTokens, current_tokens
 
 
 class DistanceSparkline(QWidget):
@@ -80,32 +80,33 @@ class DistanceSparkline(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: ARG002
         """Draw the sparkline chart."""
+        tokens = current_tokens()
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
             # Background
-            painter.fillRect(self.rect(), QColor(Colors.SURFACE_DARK))
+            painter.fillRect(self.rect(), QColor(tokens.chart_bg))
 
             # Show placeholder if no data
             if not self._position_data:
-                self._draw_placeholder(painter)
+                self._draw_placeholder(painter, tokens)
                 return
 
             # Draw filled area chart
-            self._draw_chart(painter)
+            self._draw_chart(painter, tokens)
 
             # Draw cursor
-            self._draw_cursor(painter)
+            self._draw_cursor(painter, tokens)
 
             # Draw y-max label
-            self._draw_y_max_label(painter)
+            self._draw_y_max_label(painter, tokens)
         finally:
             painter.end()
 
-    def _draw_placeholder(self, painter: QPainter) -> None:
+    def _draw_placeholder(self, painter: QPainter, tokens: ThemeTokens) -> None:
         """Draw placeholder text when no data available."""
-        painter.setPen(QColor(Colors.TEXT_MUTED))
+        painter.setPen(QColor(tokens.text_muted))
         font = QFont()
         font.setItalic(True)
         painter.setFont(font)
@@ -119,14 +120,14 @@ class DistanceSparkline(QWidget):
         """Highest valid slider position (domain upper bound)."""
         return max(len(self._valid_sync_indices) - 1, 0)
 
-    def _draw_chart(self, painter: QPainter) -> None:
+    def _draw_chart(self, painter: QPainter, tokens: ThemeTokens) -> None:
         """Draw the filled area chart with gaps for positions missing data."""
         if not self._position_data:
             return
 
         max_position = self._max_position()
         if max_position == 0:
-            self._draw_single_point(painter)
+            self._draw_single_point(painter, tokens)
             return
 
         max_val = max(self._position_data.values())
@@ -161,7 +162,7 @@ class DistanceSparkline(QWidget):
             segments.append(current_segment)
 
         # Draw each segment as a filled polygon
-        primary_color = QColor(Colors.PRIMARY)
+        primary_color = QColor(tokens.primary)
         fill_color = QColor(primary_color)
         fill_color.setAlpha(64)  # 25% opacity
 
@@ -182,7 +183,7 @@ class DistanceSparkline(QWidget):
             polygon = QPolygonF([QPointF(x, y) for x, y in points])
             painter.drawPolygon(polygon)
 
-    def _draw_single_point(self, painter: QPainter) -> None:
+    def _draw_single_point(self, painter: QPainter, tokens: ThemeTokens) -> None:
         """Draw a single dot when the slider domain has only one position."""
         if not self._position_data:
             return
@@ -197,12 +198,12 @@ class DistanceSparkline(QWidget):
         x = width / 2
         y = height - margin - (value / max_val) * (height - 2 * margin)
 
-        primary_color = QColor(Colors.PRIMARY)
+        primary_color = QColor(tokens.primary)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(primary_color)
         painter.drawEllipse(int(x - 3), int(y - 3), 6, 6)
 
-    def _draw_cursor(self, painter: QPainter) -> None:
+    def _draw_cursor(self, painter: QPainter, tokens: ThemeTokens) -> None:
         """Draw vertical dashed line at current slider position."""
         max_position = self._max_position()
 
@@ -216,11 +217,11 @@ class DistanceSparkline(QWidget):
             width = self.width()
             x = margin + self._cursor_position / max_position * (width - 2 * margin)
 
-        pen = QPen(Qt.GlobalColor.white, 1, Qt.PenStyle.DashLine)
+        pen = QPen(QColor(tokens.chart_cursor), 1, Qt.PenStyle.DashLine)
         painter.setPen(pen)
         painter.drawLine(int(x), 0, int(x), self.height())
 
-    def _draw_y_max_label(self, painter: QPainter) -> None:
+    def _draw_y_max_label(self, painter: QPainter, tokens: ThemeTokens) -> None:
         """Draw y-max label in top-left corner."""
         if not self._position_data:
             return
@@ -228,7 +229,7 @@ class DistanceSparkline(QWidget):
         y_max = max(self._position_data.values())
         text = f"{y_max:.1f}%"
 
-        painter.setPen(QColor(Colors.TEXT_MUTED))
+        painter.setPen(QColor(tokens.text_muted))
         font = QFont()
         font.setPointSize(9)
         painter.setFont(font)

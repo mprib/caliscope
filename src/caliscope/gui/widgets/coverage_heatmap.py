@@ -9,6 +9,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from caliscope.gui.theme import ThemeTokens, current_tokens, pick_contrasting_text
+
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
@@ -22,8 +24,6 @@ class CoverageHeatmapWidget(QWidget):
     """
 
     # Colors
-    COLOR_KILLED = QColor(80, 80, 80)  # Dark gray for killed linkages
-    COLOR_ZERO = QColor(40, 40, 40)  # Very dark for no observations
     COLOR_LOW = QColor(60, 120, 60)  # Green gradient for counts
     COLOR_HIGH = QColor(60, 200, 60)
 
@@ -72,6 +72,7 @@ class CoverageHeatmapWidget(QWidget):
         if self._coverage is None:
             return
 
+        tokens = current_tokens()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -103,17 +104,21 @@ class CoverageHeatmapWidget(QWidget):
                 is_killed = self._is_linkage_killed(i, j)
 
                 # Determine color
-                color = self._cell_color(i, j, count, is_killed, max_val)
+                color = self._cell_color(i, j, count, is_killed, max_val, tokens)
 
                 painter.fillRect(x, y, cell_size - 1, cell_size - 1, color)
 
                 # Draw count text (or X for killed)
-                painter.setPen(Qt.GlobalColor.white)
+                if i != j and not is_killed and count == 0:
+                    text_color = QColor(tokens.text_muted)
+                else:
+                    text_color = QColor(pick_contrasting_text((color.red(), color.green(), color.blue())))
+                painter.setPen(text_color)
                 text = "X" if is_killed and i != j else str(count)
                 painter.drawText(x, y, cell_size - 1, cell_size - 1, Qt.AlignmentFlag.AlignCenter, text)
 
         # Draw row/column labels (use custom labels if provided)
-        painter.setPen(Qt.GlobalColor.white)
+        painter.setPen(QColor(tokens.text_primary))
         for i in range(n):
             label = self._labels[i] if self._labels and i < len(self._labels) else f"C{i}"
             # Column headers
@@ -161,16 +166,16 @@ class CoverageHeatmapWidget(QWidget):
                     max_val = int(self._coverage[i, j])
         return max_val
 
-    def _cell_color(self, i: int, j: int, count: int, is_killed: bool, max_val: int) -> QColor:
+    def _cell_color(self, i: int, j: int, count: int, is_killed: bool, max_val: int, tokens: ThemeTokens) -> QColor:
         """Determine color for a cell based on its state."""
         if i == j:
             # Diagonal: blue gradient based on observation count
             intensity = min(count / max(max_val * 2, 1), 1.0)
             return QColor(60, 60, int(100 + 155 * intensity))
         elif is_killed:
-            return self.COLOR_KILLED
+            return QColor(tokens.heatmap_killed)
         elif count == 0:
-            return self.COLOR_ZERO
+            return QColor(tokens.heatmap_zero)
         else:
             # Off-diagonal: green gradient
             intensity = count / max_val

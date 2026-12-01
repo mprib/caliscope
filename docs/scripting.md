@@ -23,12 +23,22 @@ The recording must include varied board positions and tilts in every camera as w
 ```python
 from pathlib import Path
 from caliscope.api import (
-    CameraDistance, Charuco, CharucoTracker, CameraArray, CaptureVolume, ConstraintSet,
-    extract_image_points, extract_image_points_multicam,
-    calibrate_intrinsics, calibrate_extrinsics, estimate_vertical,
+    CameraDistance,
+    Charuco,
+    CharucoTracker,
+    CameraArray,
+    CaptureVolume,
+    ConstraintSet,
+    extract_image_points,
+    extract_image_points_multicam,
+    calibrate_intrinsics,
+    calibrate_extrinsics,
+    estimate_vertical,
 )
 from caliscope.reporting import (
-    print_intrinsic_report, print_extrinsic_report, print_camera_pair_coverage,
+    print_intrinsic_report,
+    print_extrinsic_report,
+    print_camera_pair_coverage,
 )
 ```
 
@@ -65,8 +75,11 @@ Use the full constructor when you want a printable board sized to your paper:
 
 ```python
 charuco = Charuco(
-    columns=4, rows=5,
-    board_width=8.5, board_height=11.0, units="inch",
+    columns=4,
+    rows=5,
+    board_width=8.5,
+    board_height=11.0,
+    units="inch",
     square_size_override_cm=5.4,
 )
 charuco.save_image("charuco.png")
@@ -184,11 +197,11 @@ Two keyword arguments matter most:
 The returned `CalibrationRun` carries the calibrated volume plus diagnostics:
 
 ```python
-run.capture_volume              # the calibrated CaptureVolume
+run.capture_volume  # the calibrated CaptureVolume
 run.intrinsic_refinement_gated  # True if refinement was requested but gated off
-run.synthesized_cam_ids         # cameras whose intrinsics started from a blind guess
-run.intrinsic_estimates         # initial vs recovered f, k1, k2 per camera
-run.dropped_static_markers      # static markers excluded for moving (ArUco path)
+run.synthesized_cam_ids  # cameras whose intrinsics started from a blind guess
+run.intrinsic_estimates  # initial vs recovered f, k1, k2 per camera
+run.dropped_static_markers  # static markers excluded for moving (ArUco path)
 ```
 
 Per-camera near/far depth ratios are available via `compute_depth_ratios(run.capture_volume)` (`from caliscope.core.scale_accuracy import compute_depth_ratios`).
@@ -257,10 +270,10 @@ Estimate the vertical direction from the extrinsic calibration videos before you
 
 ```python
 vertical = estimate_vertical(extrinsic_videos, cameras)
-volume = volume.oriented(up=vertical.up_per_cam)   # +Z becomes vertical
+volume = volume.oriented(up=vertical.up_per_cam)  # +Z becomes vertical
 volume = volume.scaled(CameraDistance(cam_a=0, cam_b=3, meters=4.2))
 volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.02)
-volume = volume.centered()                          # XY origin at the camera centroid
+volume = volume.centered()  # XY origin at the camera centroid
 ```
 
 Set the vertical direction and metric scale before grounding.
@@ -424,8 +437,12 @@ See [Skipping Intrinsic Calibration](extrinsic_calibration_reference.md#skipping
 
 ```python
 from caliscope.api import (
-    ArucoMarkerSet, ArucoTracker, CameraArray, ConstraintSet,
-    calibrate_extrinsics, extract_image_points_multicam,
+    ArucoMarkerSet,
+    ArucoTracker,
+    CameraArray,
+    ConstraintSet,
+    calibrate_extrinsics,
+    extract_image_points_multicam,
 )
 
 cameras = CameraArray.from_video_metadata(extrinsic_videos)
@@ -446,8 +463,11 @@ The board must meet the symmetry condition in the warning below.
 
 ```python
 from caliscope.api import (
-    Chessboard, ChessboardTracker, ConstraintSet,
-    calibrate_extrinsics, extract_image_points_multicam,
+    Chessboard,
+    ChessboardTracker,
+    ConstraintSet,
+    calibrate_extrinsics,
+    extract_image_points_multicam,
 )
 
 chessboard = Chessboard(rows=6, columns=9, square_size_cm=3.0)

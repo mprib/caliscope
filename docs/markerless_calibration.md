@@ -122,9 +122,7 @@ box_tracks = track_objects(VIDEOS, tracker.detector, timestamps=timestamps, fram
 subject_boxes = box_tracks.exclude_edge_boxes().primary_tracks()
 
 # Estimate keypoints only in the retained boxes.
-image_points = estimate_keypoints(
-    VIDEOS, tracker, subject_boxes, min_confidence=card.confidence_threshold
-)
+image_points = estimate_keypoints(VIDEOS, tracker, subject_boxes, min_confidence=card.confidence_threshold)
 
 # Solve poses from unconstrained body keypoints.
 # Keep the measured intrinsics fixed.

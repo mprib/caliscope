@@ -10,7 +10,6 @@ Call site responsibility (e.g., MainWidget):
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QVBoxLayout, QWidget
@@ -50,17 +49,17 @@ class ReconstructionTab(QWidget):
 
     def _connect_signals(self) -> None:
         """Wire coordinator signals to this tab."""
-        self._coordinator.recording_directory_changed.connect(self._on_recording_directory_changed)
-        self._coordinator.recording_video_changed.connect(self._on_recording_video_changed)
+        self._coordinator.recording_sessions_changed.connect(self._on_recording_sessions_changed)
+        self._coordinator.recording_session_changed.connect(self._on_recording_session_changed)
         self._coordinator.calibration_changed.connect(self._on_calibration_changed)
 
-    def _on_recording_directory_changed(self, recording_directory: Path) -> None:
-        """Reconcile recording sessions after their directory structure changes."""
-        self._presenter.refresh_recording_structure(recording_directory)
+    def _on_recording_sessions_changed(self) -> None:
+        """Reconcile recording sessions after the session list or recordings root changes."""
+        self._presenter.refresh_recording_sessions()
 
-    def _on_recording_video_changed(self, video_path: Path) -> None:
-        """Recheck only the selected recording after one video changes."""
-        self._presenter.recheck_selected_video(video_path)
+    def _on_recording_session_changed(self, session_name: str) -> None:
+        """Recheck only the selected recording after its videos or timestamps change."""
+        self._presenter.refresh_recording_session(session_name)
 
     def _on_calibration_changed(self) -> None:
         """Rebuild visualization against the recalibrated camera array."""
@@ -72,11 +71,11 @@ class ReconstructionTab(QWidget):
             return
         self._cleaned_up = True
         try:
-            self._coordinator.recording_directory_changed.disconnect(self._on_recording_directory_changed)
+            self._coordinator.recording_sessions_changed.disconnect(self._on_recording_sessions_changed)
         except (RuntimeError, TypeError):
             pass
         try:
-            self._coordinator.recording_video_changed.disconnect(self._on_recording_video_changed)
+            self._coordinator.recording_session_changed.disconnect(self._on_recording_session_changed)
         except (RuntimeError, TypeError):
             pass
         try:

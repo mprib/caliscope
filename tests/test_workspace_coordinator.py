@@ -116,7 +116,11 @@ def test_directory_change_discovers_cameras_and_keeps_persisted_calibration(
     assert coordinator.camera_array.cameras == {}
     assert coordinator.multi_camera_tab_enabled is False
 
-    coordinator._on_directory_changed(str(extrinsic))
+    # First poll establishes empty baseline if not yet loaded, or discovers immediately
+    coordinator.poll_workspace_now()
+    # Trigger diff by simulating initial baseline before files appeared
+    coordinator._workspace_snapshot = None
+    coordinator._discover_new_cameras()
     qtbot.waitUntil(lambda: 1 in coordinator.camera_array.cameras)
 
     assert reader_threads
@@ -172,21 +176,18 @@ def test_reconstruction_tab_only_requires_capture_volume_bundle(
 def test_recording_sessions_and_videos_are_polled_not_watched(
     coordinator: WorkspaceCoordinator,
 ):
-    """Only the recordings root is watched.
+    """Workspace change detection uses off-thread polling with no QFileSystemWatcher."""
+    assert not hasattr(coordinator, "_watcher")
 
-    Qt's Windows watcher can hang in removePaths() once a watched folder
-    nested in another watched folder is deleted, so sessions are polled.
-    """
     session = coordinator.workspace_guide.recording_dir / "walk"
     session.mkdir()
     video = session / "cam_0.mp4"
     video.touch()
 
-    coordinator._on_directory_changed(str(coordinator.workspace_guide.recording_dir))
+    coordinator.poll_workspace_now()
 
-    assert str(session.resolve()) not in coordinator._watcher.directories()
-    assert str(video.resolve()) not in coordinator._watcher.files()
-    assert session.absolute() in coordinator._recording_snapshot
+    assert coordinator._workspace_snapshot is not None
+    assert "walk" in coordinator._workspace_snapshot.recordings
 
 
 @pytest.mark.parametrize("linked_inputs", [False, True], ids=["regular", "linked-session-and-video"])
@@ -212,33 +213,33 @@ def test_recording_poll_reports_each_change_once(
         session.mkdir()
         video = session / "cam_4.mp4"
         video.write_bytes(b"first")
-    coordinator._on_directory_changed(str(coordinator.workspace_guide.recording_dir))
+    coordinator.poll_workspace_now()
 
-    directory_spy = QSignalSpy(coordinator.recording_directory_changed)
-    video_spy = QSignalSpy(coordinator.recording_video_changed)
+    sessions_spy = QSignalSpy(coordinator.recording_sessions_changed)
+    session_spy = QSignalSpy(coordinator.recording_session_changed)
 
-    def emitted(spy: QSignalSpy) -> list[Path]:
-        return [Path(spy.at(index)[0]).resolve() for index in range(spy.count())]
+    def emitted_sessions(spy: QSignalSpy) -> list[str]:
+        return [str(spy.at(index)[0]) for index in range(spy.count())]
 
     (session / "notes.txt").touch()
-    coordinator._poll_recordings()
-    assert emitted(directory_spy) == [session.resolve()]
-    assert emitted(video_spy) == []
+    coordinator.poll_workspace_now()
+    assert sessions_spy.count() == 0
+    assert emitted_sessions(session_spy) == ["walk"]
 
     video.write_bytes(b"changed")
-    coordinator._poll_recordings()
-    assert emitted(video_spy) == [video.resolve()]
+    coordinator.poll_workspace_now()
+    assert emitted_sessions(session_spy) == ["walk", "walk"]
 
     # Atomic replacement keeps the name, so it reads as an edit of that video.
     replacement = session / "replacement.tmp"
     replacement.write_bytes(b"replacement")
     replacement.replace(video)
-    coordinator._poll_recordings()
-    assert emitted(video_spy) == [video.resolve(), video.resolve()]
+    coordinator.poll_workspace_now()
+    assert emitted_sessions(session_spy) == ["walk", "walk", "walk"]
 
-    coordinator._poll_recordings()
-    assert directory_spy.count() == 1
-    assert video_spy.count() == 2
+    coordinator.poll_workspace_now()
+    assert sessions_spy.count() == 0
+    assert session_spy.count() == 3
 
 
 def test_rotation_from_multi_camera_presenter_is_persisted(tmp_path: Path, qapp):

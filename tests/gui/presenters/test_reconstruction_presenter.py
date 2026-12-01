@@ -369,12 +369,12 @@ class TestScopedWorkspaceRefresh:
         self, presenter, workspace, fake_task_manager, finish_check
     ):
         other = _create_recording_session(workspace, "other")
+        assert other.is_dir()
         presenter.select_recording("recording_1")
         finish_check()
         submitted = len(fake_task_manager.submitted)
 
-        presenter.refresh_recording_structure(other)
-        presenter.recheck_selected_video(other / "cam_0.mp4")
+        presenter.refresh_recording_session("other")
 
         assert presenter.selected_recording_is_ready
         assert len(fake_task_manager.submitted) == submitted

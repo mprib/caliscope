@@ -195,10 +195,9 @@ class ReconstructionPresenter(QObject):
     @property
     def selected_recording_assessment(self) -> CameraVideoAssessment | None:
         """Current structural assessment for the selected recording."""
-        recording_dir = self.selected_recording_dir
-        if recording_dir is None:
+        if self._selected_recording is None:
             return None
-        return self._workspace_guide.assess_camera_videos(recording_dir, self._camera_array.cameras)
+        return self._workspace_guide.assess_recording(self._selected_recording, self._camera_array.cameras)
 
     @property
     def selected_recording_issues(self) -> tuple[WorkspaceIssue, ...]:
@@ -365,11 +364,10 @@ class ReconstructionPresenter(QObject):
 
     @property
     def selected_recording_dir(self) -> Path | None:
-        """Existing directory for the selected recording session, if any."""
+        """Single directory for the selected recording session, if applicable."""
         if self._selected_recording is None:
             return None
-        recording_dir = self._workspace_guide.recording_dir / self._selected_recording
-        return recording_dir if recording_dir.is_dir() else None
+        return self._workspace_guide.recording_folder(self._selected_recording)
 
     @property
     def xyz_output_path(self) -> Path | None:
@@ -627,13 +625,11 @@ class ReconstructionPresenter(QObject):
         else:
             self._emit_state_changed()
 
-    def refresh_recording_structure(self, changed_dir: Path) -> None:
-        """Refresh recording lists after the root or one session directory changes."""
-        selected_dir = self.selected_recording_dir
+    def refresh_recording_sessions(self) -> None:
+        """Refresh recording lists after the recordings root or session set changes."""
         selection_changed = self._reconcile_recording_selection()
-        affects_selected_session = selected_dir is not None and changed_dir.resolve() == selected_dir.resolve()
 
-        if not self.has_active_task and (selection_changed or affects_selected_session):
+        if not self.has_active_task and selection_changed:
             self._invalidate_dimension_validation(show_process_restart_notice=True)
             self.recordings_changed.emit()
             if self._selected_recording is not None:
@@ -645,17 +641,22 @@ class ReconstructionPresenter(QObject):
         self.recordings_changed.emit()
         self._emit_state_changed()
 
-    def recheck_selected_video(self, video_path: Path) -> None:
-        """Recheck dimensions when a canonical video in the selected session changes."""
-        selected_dir = self.selected_recording_dir
-        if self.has_active_task or selected_dir is None:
+    def refresh_recording_session(self, session_name: str) -> None:
+        """Refresh/recheck when a specific recording session's files or timestamps change."""
+        selection_changed = self._reconcile_recording_selection()
+        affects_selected = session_name == self._selected_recording
+
+        if not self.has_active_task and (selection_changed or affects_selected):
+            self._invalidate_dimension_validation(show_process_restart_notice=True)
+            self.recordings_changed.emit()
+            if self._selected_recording is not None:
+                self._request_dimension_check(_DimensionCheckPurpose.SELECTION)
+            else:
+                self._emit_state_changed()
             return
-        if video_path.parent.resolve() != selected_dir.resolve() and video_path.resolve() not in {
-            (selected_dir / f"cam_{cam_id}.mp4").resolve() for cam_id in self._camera_array.cameras
-        }:
-            return
-        self._invalidate_dimension_validation(show_process_restart_notice=True)
-        self._request_dimension_check(_DimensionCheckPurpose.SELECTION)
+
+        self.recordings_changed.emit()
+        self._emit_state_changed()
 
     def select_tracker(self, tracker: str) -> None:
         """Select a tracker for processing.
@@ -726,9 +727,8 @@ class ReconstructionPresenter(QObject):
 
         # The preflight checked headers. Reassess cheap structural facts before
         # timestamps, tracker construction, directories, or output writes.
-        recording_dir = self._workspace_guide.recording_dir / request.recording_name
-        structural = self._workspace_guide.assess_camera_videos(recording_dir, camera_array.cameras)
-        if not structural.is_ready:
+        structural = self._workspace_guide.assess_recording(request.recording_name, camera_array.cameras)
+        if structural is None or not structural.is_ready:
             self._invalidate_dimension_validation()
             self._request_dimension_check(_DimensionCheckPurpose.SELECTION)
             return

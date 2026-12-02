@@ -174,7 +174,7 @@ def test_rejects_duplicate_camera_frame_track_observation():
     [
         ({"object_id": 0}, {"track_id": 2, "object_id": 0}, r"duplicate \(cam_id, frame_index, object_id\)"),
         ({}, {"track_id": 2, "frame_index": 1}, "negative object_id must belong to a single camera track"),
-        ({}, {"object_id": -2, "frame_index": 1}, "single object_id"),
+        ({}, {"object_id": -2, "frame_index": 1, "sync_index": 1}, "single object_id"),
     ],
 )
 def test_rejects_inconsistent_object_ids(first_changes, second_changes, message):

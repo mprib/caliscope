@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from bisect import bisect_right
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -17,6 +18,9 @@ if TYPE_CHECKING:
     from caliscope.core.track_association import TrackAssociations
 
 logger = logging.getLogger(__name__)
+
+# Crops narrower or shorter than this many pixels after clamping to the frame are skipped.
+MIN_CROP_SIDE_PX = 2
 
 BOX_TRACK_COLUMNS: dict[str, dict[str, object]] = {
     "sync_index": {"dtype": "int", "nullable": False},
@@ -97,7 +101,11 @@ class BoxTracks:
         if invalid.any():
             raise ValueError("BoxTracks validation failed: boxes and source image dimensions must have positive area")
 
-        for key_columns in (["cam_id", "frame_index", "track_id"], ["cam_id", "frame_index", "object_id"]):
+        for key_columns in (
+            ["cam_id", "frame_index", "track_id"],
+            ["cam_id", "frame_index", "object_id"],
+            ["cam_id", "sync_index", "track_id"],
+        ):
             duplicates = self._df.duplicated(subset=key_columns)
             if duplicates.any():
                 raise ValueError(
@@ -216,6 +224,96 @@ class BoxTracks:
             chosen.update(track_moments[:frames_per_track])
 
         return BoxTracks(self._df[self._df["sync_index"].isin(chosen)].copy())
+
+    def sample_at_keyframes(
+        self,
+        keyframes_by_cam: Mapping[int, Sequence[int]],
+        *,
+        min_frames_per_track: int = 4,
+        max_frames_per_track: int = 12,
+    ) -> BoxTracks:
+        """Select per-track boxes snapped to earliest observations in each GOP.
+
+        For each ``(cam_id, track_id)``, filters out uncroppable sliver boxes
+        (narrower or shorter than ``MIN_CROP_SIDE_PX`` after clamping to the
+        source image), groups remaining boxes by GOP using ``keyframes_by_cam``,
+        and nominates the earliest box in each GOP. Caps long multi-GOP tracks
+        at ``max_frames_per_track`` evenly spaced GOPs and supplements short or
+        single-GOP tracks from their remaining valid boxes up to
+        ``min_frames_per_track``.
+
+        Cameras absent from ``keyframes_by_cam`` (or with an empty keyframe
+        sequence) fall back cleanly to evenly spaced sampling up to
+        ``min_frames_per_track`` valid boxes per track.
+        """
+        if (
+            isinstance(min_frames_per_track, bool)
+            or not isinstance(min_frames_per_track, int)
+            or min_frames_per_track < 1
+        ):
+            raise ValueError("min_frames_per_track must be an integer >= 1")
+        if (
+            isinstance(max_frames_per_track, bool)
+            or not isinstance(max_frames_per_track, int)
+            or max_frames_per_track < min_frames_per_track
+        ):
+            raise ValueError("max_frames_per_track must be an integer >= min_frames_per_track")
+
+        if self._df.empty:
+            return BoxTracks(self._df.iloc[0:0].copy())
+
+        widths = self._df["image_width"].to_numpy(dtype=float)
+        heights = self._df["image_height"].to_numpy(dtype=float)
+        x1 = np.clip(np.floor(self._df["box_x1"].to_numpy(dtype=float)), 0.0, widths)
+        y1 = np.clip(np.floor(self._df["box_y1"].to_numpy(dtype=float)), 0.0, heights)
+        x2 = np.clip(np.ceil(self._df["box_x2"].to_numpy(dtype=float)), 0.0, widths)
+        y2 = np.clip(np.ceil(self._df["box_y2"].to_numpy(dtype=float)), 0.0, heights)
+        croppable_mask = (x2 - x1 >= MIN_CROP_SIDE_PX) & (y2 - y1 >= MIN_CROP_SIDE_PX)
+        croppable = self._df.loc[croppable_mask]
+        if croppable.empty:
+            return BoxTracks(self._df.iloc[0:0].copy())
+
+        sorted_kfs_by_cam: dict[int, list[int]] = {
+            int(cam_id): sorted({int(kf) for kf in kfs}) for cam_id, kfs in keyframes_by_cam.items()
+        }
+
+        all_nominated: set[int] = set()
+        for (cam_id, _track_id), track in croppable.groupby(["cam_id", "track_id"], sort=True):
+            track_sorted = track.sort_values("frame_index", kind="stable")
+            row_indices = track_sorted.index.tolist()
+            frame_indices = track_sorted["frame_index"].to_numpy(dtype=int)
+            keyframes = sorted_kfs_by_cam.get(cast(int, cam_id), [])
+
+            nominated: list[int] = []
+            if keyframes:
+                seen_gops: set[int] = set()
+                gop_nominated: list[int] = []
+                for row_idx, frame_idx in zip(row_indices, frame_indices, strict=True):
+                    gop = bisect_right(keyframes, int(frame_idx)) - 1
+                    if gop not in seen_gops:
+                        seen_gops.add(gop)
+                        gop_nominated.append(row_idx)
+
+                if len(gop_nominated) > max_frames_per_track:
+                    picks = np.linspace(0, len(gop_nominated) - 1, max_frames_per_track).round().astype(int)
+                    nominated = [gop_nominated[int(p)] for p in picks]
+                else:
+                    nominated = gop_nominated
+
+            if len(nominated) < min_frames_per_track:
+                nominated_set = set(nominated)
+                remaining = [row_idx for row_idx in row_indices if row_idx not in nominated_set]
+                needed = min(min_frames_per_track - len(nominated), len(remaining))
+                if needed > 0:
+                    if needed >= len(remaining):
+                        nominated.extend(remaining)
+                    else:
+                        picks = np.linspace(0, len(remaining) - 1, needed).round().astype(int)
+                        nominated.extend(remaining[int(p)] for p in picks)
+
+            all_nominated.update(nominated)
+
+        return BoxTracks(self._df.loc[self._df.index.isin(all_nominated)].copy())
 
     def apply_associations(self, associations: TrackAssociations, keep_unlinked: bool = False) -> BoxTracks:
         """Write linked object IDs onto the boxes of each associated track.

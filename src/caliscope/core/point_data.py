@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from numbers import Integral
 from pathlib import Path
 from time import time
+from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 import pandas as pd
@@ -15,6 +16,9 @@ from scipy.signal import butter, filtfilt
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.exceptions import CalibrationError, CalibrationWarning
 from dataclasses import dataclass
+
+if TYPE_CHECKING:
+    from caliscope.core.box_tracks import BoxTracks
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +282,7 @@ IMAGE_POINT_COLUMNS: dict[str, dict] = {
 # Validated only when present. Tracked keypoints carry track_id; board and marker points have no such column.
 OPTIONAL_IMAGE_POINT_COLUMNS: dict[str, dict] = {
     "track_id": {"dtype": "int", "nullable": False},
+    "frame_index": {"dtype": "int", "nullable": True},
 }
 
 WORLD_POINT_COLUMNS: dict[str, dict] = {
@@ -450,6 +455,54 @@ class ImagePoints:
                 n = int((dropped["object_id"] == oid).sum())
                 logger.info(f"filter_to_objects: dropped object_id={oid} ({n} rows)")
         return ImagePoints(self._df[mask].copy())
+
+    def for_boxes(self, boxes: BoxTracks) -> ImagePoints:
+        """Filter keypoints to ``boxes`` and copy ``object_id`` from ``boxes``.
+
+        Joins on ``(sync_index, cam_id, track_id)`` so downstream selections
+        like ``primary_tracks()``, ``sample_for_association()``, and
+        ``apply_associations()`` can filter and relabel keypoints in memory
+        without re-decoding video or re-running pose inference.
+
+        Both ``self`` and ``boxes`` must come from the same tracking run
+        (ByteTrack track IDs restart at 1 per run).
+
+        Raises:
+            ValueError: If ``self`` lacks a non-null ``track_id`` column, or if
+                non-null ``frame_index`` values disagree between ``self`` and
+                ``boxes`` on any matched row.
+        """
+        if "track_id" not in self._df.columns or self._df["track_id"].isna().any():
+            raise ValueError(
+                "ImagePoints.for_boxes requires a non-null 'track_id' column; "
+                "use points produced by track_objects_and_keypoints or estimate_keypoints."
+            )
+
+        boxes_df = boxes.df
+        if self._df.empty or boxes_df.empty:
+            return ImagePoints(self._df.iloc[0:0].copy())
+
+        box_lookup = boxes_df[["sync_index", "cam_id", "track_id", "object_id", "frame_index"]].rename(
+            columns={"frame_index": "_box_frame_index"}
+        )
+        merged = self._df.drop(columns=["object_id"]).merge(
+            box_lookup,
+            on=["sync_index", "cam_id", "track_id"],
+            how="inner",
+            validate="many_to_one",
+        )
+        if "frame_index" in merged.columns:
+            both_present = merged["frame_index"].notna() & merged["_box_frame_index"].notna()
+            if both_present.any():
+                mismatch = merged.loc[both_present, "frame_index"] != merged.loc[both_present, "_box_frame_index"]
+                if mismatch.any():
+                    raise ValueError(
+                        "ImagePoints.for_boxes found mismatched frame_index values between points and boxes; "
+                        "ensure both tables come from the same tracking run."
+                    )
+
+        merged = merged.drop(columns=["_box_frame_index"])
+        return ImagePoints(merged)
 
     def triangulate(
         self,

@@ -36,7 +36,14 @@ from caliscope.estimators.vertical_solver import (
     gravity_vec_from_roll_pitch,
 )
 from caliscope.recording.frame_source import FrameSource
-from caliscope.recording.video_utils import read_video_properties
+from caliscope.recording.video_utils import (
+    VideoIndex,
+    camera_thread_budget,
+    read_video_properties,
+    sample_frame_indices,
+    sample_keyframe_indices,
+    scan_video_index,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,23 +84,6 @@ class VerticalEstimate:
 
     up_per_cam: dict[int, NDArray]
     spread_per_cam: dict[int, float]
-
-
-def sample_frame_indices(num_frames: int, num_samples: int) -> tuple[int, ...]:
-    """Evenly spaced frame indices covering the whole clip, first and last included.
-
-    A clip shorter than ``num_samples`` returns every frame. Indices are unique
-    and ascending (np.unique guards the rounding collisions linspace can produce
-    when ``num_samples`` approaches ``num_frames``).
-    """
-    if num_frames <= 0:
-        raise ValueError(f"num_frames must be positive, got {num_frames}")
-    if num_samples <= 0:
-        raise ValueError(f"num_samples must be positive, got {num_samples}")
-    if num_samples >= num_frames:
-        return tuple(range(num_frames))
-    spaced = np.linspace(0, num_frames - 1, num_samples).round().astype(int)
-    return tuple(int(i) for i in np.unique(spaced))
 
 
 def _net_size(orig_h: int, orig_w: int) -> tuple[int, int]:
@@ -180,13 +170,31 @@ def _up_vectors_for_camera(
     focal_x: float,
     focal_y: float,
     frames_per_camera: int,
+    decode_threads: int = 0,
 ) -> list[NDArray]:
     """Sample frames, run the field net + solver on each, return per-frame up vectors."""
+    if frames_per_camera <= 0:
+        raise ValueError(f"frames_per_camera must be positive, got {frames_per_camera}")
+
     properties = read_video_properties(video_path)
-    indices = sample_frame_indices(properties["frame_count"], frames_per_camera)
+    frame_count = properties["frame_count"]
+
+    video_index: VideoIndex | None = None
+    if frames_per_camera >= frame_count:
+        indices = sample_frame_indices(frame_count, frames_per_camera)
+    else:
+        video_index = scan_video_index(video_path)
+        effective_frame_count = len(video_index.display_pts) if video_index.usable else frame_count
+        indices = sample_keyframe_indices(video_index, frames_per_camera, effective_frame_count)
 
     ups: list[NDArray] = []
-    source = FrameSource.from_path(video_path, cam_id=cam_id, wanted_indices=set(indices))
+    source = FrameSource.from_path(
+        video_path,
+        cam_id=cam_id,
+        decode_threads=decode_threads,
+        wanted_indices=set(indices),
+        video_index=video_index,
+    )
     try:
         while (packet := source.next_frame()) is not None:
             image, scale_x, scale_y = preprocess_frame(packet.frame)
@@ -213,9 +221,19 @@ def _process_camera_vertical(
     focal_x: float,
     focal_y: float,
     frames_per_camera: int,
+    decode_threads: int = 0,
 ) -> tuple[int, NDArray, float, list[NDArray]]:
     """Run vertical estimation for one camera. Returns (cam_id, consensus_up, spread, raw_ups)."""
-    ups = _up_vectors_for_camera(session, input_name, video, cam_id, focal_x, focal_y, frames_per_camera)
+    ups = _up_vectors_for_camera(
+        session,
+        input_name,
+        video,
+        cam_id,
+        focal_x,
+        focal_y,
+        frames_per_camera,
+        decode_threads=decode_threads,
+    )
     stacked = np.array(ups)
     consensus = stacked.mean(axis=0)
     consensus = consensus / np.linalg.norm(consensus)
@@ -244,6 +262,9 @@ def estimate_vertical(
     """
     import concurrent.futures
     from concurrent.futures import ThreadPoolExecutor
+
+    if frames_per_camera <= 0:
+        raise ValueError(f"frames_per_camera must be positive, got {frames_per_camera}")
 
     if progress is not None:
         progress(0, "Loading GeoCalib model")
@@ -274,7 +295,8 @@ def estimate_vertical(
     if progress is not None:
         progress(10, f"Estimating vertical (0/{total_cams} cameras)")
 
-    with ThreadPoolExecutor(max_workers=max(1, total_cams)) as executor:
+    max_workers, decode_threads = camera_thread_budget(total_cams)
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
             executor.submit(
                 _process_camera_vertical,
@@ -285,6 +307,7 @@ def estimate_vertical(
                 fx,
                 fy,
                 frames_per_camera,
+                decode_threads,
             ): cam_id
             for cam_id, video, fx, fy in cam_args
         }

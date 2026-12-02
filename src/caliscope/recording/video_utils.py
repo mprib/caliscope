@@ -4,13 +4,254 @@ Functions for reading video metadata without full frame decoding.
 Uses PyAV for container inspection -- no frames are decoded.
 """
 
+import concurrent.futures
 import logging
+import os
+from collections import OrderedDict
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
-from typing import TypedDict
+from threading import Lock
+from typing import Literal, TypedDict
 
 import av
+import numpy as np
 
 logger = logging.getLogger(__name__)
+
+_VIDEO_INDEX_CACHE_MAX = 128
+_video_index_cache_lock = Lock()
+_video_index_cache: OrderedDict[tuple[Path, int, int], "VideoIndex"] = OrderedDict()
+
+UnusableReason = Literal[
+    "missing_pts",
+    "discard_or_corrupt_packet",
+    "no_keyframes",
+    "duplicate_pts",
+    "packet_frame_count_mismatch",
+    "source_mismatch",
+]
+
+
+@dataclass(frozen=True)
+class VideoIndex:
+    """Demuxed packet PTS and keyframe index for opt-in FrameSource seeking.
+
+    Built without decoding any video frames. Assumes standard H.264/HEVC/MJPEG
+    streams where decoder output order matches sorted presentation timestamps;
+    FrameSource enforces monotonic PTS verification at runtime and falls back
+    to sequential decode if a stream violates that assumption.
+    """
+
+    path: Path
+    file_size: int
+    mtime_ns: int
+    stream_index: int
+    time_base: Fraction
+    display_pts: tuple[int, ...]
+    keyframe_indices: tuple[int, ...]
+    unusable_reason: UnusableReason | None = None
+
+    @property
+    def usable(self) -> bool:
+        return self.unusable_reason is None
+
+
+def camera_thread_budget(n_cameras: int) -> tuple[int, int]:
+    """Return ``(max_workers, decode_threads)`` bounded by CPU affinity.
+
+    Splits available cores across concurrent camera workers so multi-threaded
+    FFmpeg decoders share cores instead of oversubscribing.
+    """
+    if hasattr(os, "sched_getaffinity"):
+        available_cpus = len(os.sched_getaffinity(0))
+    else:
+        available_cpus = os.cpu_count() or 4
+    available_cpus = max(1, available_cpus)
+    max_workers = max(1, min(n_cameras, available_cpus, 8))
+    decode_threads = max(1, available_cpus // max_workers)
+    return max_workers, decode_threads
+
+
+def sample_frame_indices(num_frames: int, num_samples: int) -> tuple[int, ...]:
+    """Evenly spaced frame indices covering the whole clip, first and last included.
+
+    A clip shorter than ``num_samples`` returns every frame. Indices are unique
+    and ascending (np.unique guards the rounding collisions linspace can produce
+    when ``num_samples`` approaches ``num_frames``).
+    """
+    if num_frames <= 0:
+        raise ValueError(f"num_frames must be positive, got {num_frames}")
+    if num_samples <= 0:
+        raise ValueError(f"num_samples must be positive, got {num_samples}")
+    if num_samples >= num_frames:
+        return tuple(range(num_frames))
+    spaced = np.linspace(0, num_frames - 1, num_samples).round().astype(int)
+    return tuple(int(i) for i in np.unique(spaced))
+
+
+def sample_keyframe_indices(video_index: VideoIndex, num_samples: int, num_frames: int) -> tuple[int, ...]:
+    """Select ``num_samples`` evenly spaced keyframes when available, else regular frames.
+
+    Preserves endpoint-inclusive spacing and falls back to
+    :func:`sample_frame_indices` when ``video_index`` is unusable or has fewer
+    keyframes than requested.
+    """
+    if num_frames <= 0:
+        raise ValueError(f"num_frames must be positive, got {num_frames}")
+    if num_samples <= 0:
+        raise ValueError(f"num_samples must be positive, got {num_samples}")
+    if video_index.usable and len(video_index.keyframe_indices) >= num_samples:
+        kf_positions = sample_frame_indices(len(video_index.keyframe_indices), num_samples)
+        return tuple(video_index.keyframe_indices[p] for p in kf_positions)
+    return sample_frame_indices(num_frames, num_samples)
+
+
+def get_cached_video_index(video_path: Path) -> VideoIndex | None:
+    """Return a cached VideoIndex for ``video_path`` without scanning if absent."""
+    if not video_path.exists():
+        return None
+    resolved = video_path.resolve()
+    st = resolved.stat()
+    cache_key = (resolved, st.st_size, st.st_mtime_ns)
+    with _video_index_cache_lock:
+        cached = _video_index_cache.get(cache_key)
+        if cached is not None:
+            _video_index_cache.move_to_end(cache_key)
+        return cached
+
+
+def scan_video_index(video_path: Path) -> VideoIndex:
+    """Demux packet headers of ``video_path`` to build a seekable :class:`VideoIndex`.
+
+    No frames are decoded. Results are cached in a small process-local LRU
+    keyed by ``(resolved_path, file_size, mtime_ns)``.
+
+    Raises:
+        FileNotFoundError: If ``video_path`` does not exist.
+        ValueError: If the file cannot be opened or has no video stream with a time_base.
+    """
+    if not video_path.exists():
+        raise FileNotFoundError(f"Video file not found: {video_path}")
+
+    resolved = video_path.resolve()
+    st = resolved.stat()
+    cache_key = (resolved, st.st_size, st.st_mtime_ns)
+
+    with _video_index_cache_lock:
+        cached = _video_index_cache.get(cache_key)
+        if cached is not None:
+            _video_index_cache.move_to_end(cache_key)
+            return cached
+
+    try:
+        container = av.open(str(video_path))
+    except Exception as e:
+        raise ValueError(f"Could not open video file: {video_path}") from e
+
+    try:
+        if not container.streams.video:
+            raise ValueError(f"No video stream found in: {video_path}")
+        stream = container.streams.video[0]
+        if stream.time_base is None:
+            raise ValueError(f"Video stream has no time_base: {video_path}")
+
+        stream_index = stream.index
+        time_base = Fraction(stream.time_base.numerator, stream.time_base.denominator)
+
+        def _unusable(reason: UnusableReason) -> VideoIndex:
+            return VideoIndex(
+                path=resolved,
+                file_size=st.st_size,
+                mtime_ns=st.st_mtime_ns,
+                stream_index=stream_index,
+                time_base=time_base,
+                display_pts=(),
+                keyframe_indices=(),
+                unusable_reason=reason,
+            )
+
+        all_pts: list[int] = []
+        keyframe_pts: set[int] = set()
+        result: VideoIndex | None = None
+
+        for packet in container.demux(stream):
+            # PyAV emits a trailing dummy flush packet at stream end.
+            if packet.pts is None and packet.dts is None and packet.size == 0:
+                continue
+            if packet.is_discard or packet.is_corrupt:
+                result = _unusable("discard_or_corrupt_packet")
+                break
+            if packet.pts is None:
+                result = _unusable("missing_pts")
+                break
+            all_pts.append(packet.pts)
+            if packet.is_keyframe:
+                keyframe_pts.add(packet.pts)
+
+        if result is None:
+            display_pts = tuple(sorted(all_pts))
+            if not display_pts or not keyframe_pts:
+                result = _unusable("no_keyframes")
+            elif any(display_pts[i] == display_pts[i + 1] for i in range(len(display_pts) - 1)):
+                result = _unusable("duplicate_pts")
+            elif stream.frames > 0 and len(display_pts) != stream.frames:
+                result = _unusable("packet_frame_count_mismatch")
+            else:
+                keyframe_indices = tuple(i for i, pts in enumerate(display_pts) if pts in keyframe_pts)
+                if not keyframe_indices:
+                    result = _unusable("no_keyframes")
+                else:
+                    result = VideoIndex(
+                        path=resolved,
+                        file_size=st.st_size,
+                        mtime_ns=st.st_mtime_ns,
+                        stream_index=stream_index,
+                        time_base=time_base,
+                        display_pts=display_pts,
+                        keyframe_indices=keyframe_indices,
+                    )
+    finally:
+        container.close()
+
+    with _video_index_cache_lock:
+        _video_index_cache[cache_key] = result
+        _video_index_cache.move_to_end(cache_key)
+        while len(_video_index_cache) > _VIDEO_INDEX_CACHE_MAX:
+            _video_index_cache.popitem(last=False)
+
+    return result
+
+
+def scan_video_indices(videos: Mapping[int, Path | str]) -> dict[int, VideoIndex]:
+    """Scan packet indices for ``videos`` in parallel using the camera thread budget."""
+    video_paths = {cam_id: Path(p) for cam_id, p in videos.items()}
+    missing = {cam_id: str(p) for cam_id, p in video_paths.items() if not p.exists()}
+    if missing:
+        detail = "\n".join(f"  cam {cid}: {p}" for cid, p in missing.items())
+        raise FileNotFoundError(f"Video files not found:\n{detail}")
+
+    if not video_paths:
+        return {}
+    if len(video_paths) == 1:
+        cam_id, path = next(iter(video_paths.items()))
+        return {cam_id: scan_video_index(path)}
+
+    max_workers, _ = camera_thread_budget(len(video_paths))
+    results: dict[int, VideoIndex] = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {executor.submit(scan_video_index, path): cam_id for cam_id, path in video_paths.items()}
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                cam_id = futures[future]
+                results[cam_id] = future.result()
+        except Exception:
+            for f in futures:
+                f.cancel()
+            raise
+    return results
 
 
 class VideoProperties(TypedDict):
@@ -95,9 +336,7 @@ def read_video_properties(source_path: Path) -> VideoProperties:
             )
         fps = float(stream.average_rate)
 
-        # Frame count: prefer stream metadata, fall back to duration * fps
-        # This matches FrameSource.frame_count (metadata estimate), not
-        # FrameSource.last_frame_index (keyframe-scan result).
+        # Frame count: prefer stream metadata, fall back to duration * fps.
         frame_count = stream.frames
         if frame_count == 0 and container.duration is not None:
             duration_seconds = container.duration / 1_000_000

@@ -96,7 +96,8 @@ class CamerasTabWidget(QWidget):
 
         self._intrinsic_folder_link = FolderLink(
             "Open intrinsic video folder",
-            self.coordinator.workspace_guide.intrinsic_dir,
+            self.coordinator.workspace_guide.intrinsic_folder(),
+            unavailable_tooltip="Videos span multiple folders (configured via File -> Configure Paths...)",
         )
         left_layout.addWidget(self._intrinsic_folder_link, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -165,7 +166,10 @@ class CamerasTabWidget(QWidget):
 
     def _refresh_from_workspace(self) -> None:
         """Refresh cameras and feedback from the current intrinsic files."""
-        self._intrinsic_folder_link.set_folder(self.coordinator.workspace_guide.intrinsic_dir)
+        self._intrinsic_folder_link.set_folder(
+            self.coordinator.workspace_guide.intrinsic_folder(),
+            unavailable_tooltip="Videos span multiple folders (configured via File -> Configure Paths...)",
+        )
         assessment = self.coordinator.workspace_guide.assess_intrinsic_videos(self.coordinator.expected_cam_ids)
         available_cam_ids = set(assessment.camera_ids)
         self.camera_list.refresh(self.coordinator.camera_array, available_cam_ids)

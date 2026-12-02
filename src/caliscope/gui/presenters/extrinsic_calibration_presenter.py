@@ -136,7 +136,7 @@ class CalibrationQualityData:
     camera_rows: list[CameraQualityRow]
     marker_rows: list[MarkerQualityRow]  # empty -> hide Markers tab
     cameras: dict[int, CameraData]  # for LensModelDialog
-    extrinsic_dir: Path  # for LensModelDialog
+    extrinsic_video_paths: dict[int, Path]  # for LensModelDialog
 
 
 @dataclass(frozen=True)
@@ -201,6 +201,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         constraint_factory: Callable[[], ConstraintSet | None] | None = None,
         project_settings: ProjectSettingsRepository | None = None,
         extrinsic_target_type: ExtrinsicTargetType | None = None,
+        video_paths_provider: Callable[[], dict[int, Path]] | None = None,
         parent: QObject | None = None,
     ) -> None:
         """Initialize the presenter.
@@ -226,6 +227,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         self._constraint_factory = constraint_factory
         self._project_settings = project_settings
         self._extrinsic_target_type = extrinsic_target_type
+        self._video_paths_provider = video_paths_provider
 
         # Processing state (managed internally)
         self._capture_volume: CaptureVolume | None = existing_capture_volume
@@ -891,8 +893,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         has_pairs = len(scale_report.frame_errors) > 0
 
         cameras = {cam.cam_id: cam for cam in cv.camera_array.cameras.values()}
-        # Extrinsic dir: image_points_path is .../extrinsic/TRACKER/image_points.csv
-        extrinsic_dir = self._image_points_path.parent.parent
+        extrinsic_video_paths = self._video_paths_provider() if self._video_paths_provider is not None else {}
 
         quality_data = CalibrationQualityData(
             overall_rmse_px=report.overall_rmse,
@@ -909,7 +910,7 @@ class ExtrinsicCalibrationPresenter(QObject):
             camera_rows=camera_rows,
             marker_rows=marker_rows,
             cameras=cameras,
-            extrinsic_dir=extrinsic_dir,
+            extrinsic_video_paths=extrinsic_video_paths,
         )
 
         self.quality_updated.emit(quality_data)

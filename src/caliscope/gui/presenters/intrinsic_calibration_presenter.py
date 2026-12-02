@@ -138,7 +138,7 @@ class IntrinsicCalibrationPresenter(QObject):
 
         # Streamer reads the first frame for initial display
         self._streamer = create_streamer(
-            video_directory=self._video_path.parent,
+            video_path=self._video_path,
             cam_id=self._camera.cam_id,
             rotation_count=self._camera.rotation_count,
             tracker=self._tracker,
@@ -148,11 +148,14 @@ class IntrinsicCalibrationPresenter(QObject):
         self._frame_queue: Queue[TrackedFrame] = Queue()
         self._streamer.subscribe(self._frame_queue)
 
-        # Start streamer worker (will read first frame, then we pause)
+        # Start streamer worker (will read first frame, then we pause).
+        # Non-blocking: this interactive scrubber stays alive while the tab is
+        # open and is torn down cleanly by cleanup() on workspace reload.
         self._stream_handle = self._task_manager.submit(
             self._streamer.play_worker,
             name=f"Streamer cam_id {self._cam_id}",
             auto_start=False,
+            blocking=False,
         )
         self._task_manager.start_task(self._stream_handle.task_id)
         self._streamer.pause()
@@ -307,8 +310,8 @@ class IntrinsicCalibrationPresenter(QObject):
         """
         frame_skip = max(1, self._frame_skip)
         wanted = set(range(0, self._streamer.last_frame_index + 1, frame_skip))
-        frame_source = FrameSource(
-            self._video_path.parent,
+        frame_source = FrameSource.from_path(
+            self._video_path,
             self._cam_id,
             wanted_indices=wanted,
             pixel_format=self._tracker.pixel_format,

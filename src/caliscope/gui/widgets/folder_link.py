@@ -14,7 +14,14 @@ from caliscope.gui.widgets.link_label import LinkLabel
 class FolderLink(LinkLabel):
     """Open an existing folder using the system file manager."""
 
-    def __init__(self, text: str, folder: Path | None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        text: str,
+        folder: Path | None,
+        parent: QWidget | None = None,
+        *,
+        unavailable_tooltip: str | None = None,
+    ) -> None:
         self._folder: Path | None = None
         super().__init__(font_size_px=11, parent=parent)
         self.setTextFormat(Qt.TextFormat.PlainText)
@@ -23,14 +30,14 @@ class FolderLink(LinkLabel):
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.clicked.connect(self._open_folder)
-        self.set_folder(folder)
+        self.set_folder(folder, unavailable_tooltip=unavailable_tooltip)
 
     @property
     def folder(self) -> Path | None:
         """Current local destination, if one is available."""
         return self._folder
 
-    def set_folder(self, folder: Path | None) -> None:
+    def set_folder(self, folder: Path | None, *, unavailable_tooltip: str | None = None) -> None:
         """Set the destination without creating or otherwise changing it."""
         self._folder = folder
         available = folder is not None and folder.is_dir()
@@ -38,6 +45,8 @@ class FolderLink(LinkLabel):
         self.setCursor(Qt.CursorShape.PointingHandCursor if available else Qt.CursorShape.ArrowCursor)
         if available:
             self.setToolTip(f"Open folder: {folder}")
+        elif unavailable_tooltip is not None:
+            self.setToolTip(unavailable_tooltip)
         elif folder is None:
             self.setToolTip("Folder unavailable")
         else:

@@ -47,9 +47,8 @@ class CaptureVolumeRepository:
                       For recordings: workspace/recordings/recording_1
         """
         self.base_path = base_path
-        self.base_path.mkdir(parents=True, exist_ok=True)
 
-        # Define file paths relative to base_path
+        # Define file paths relative to base_path (directory created lazily on save)
         self.camera_array_path = base_path / "camera_array.toml"
         self.image_points_path = base_path / "image_points.csv"
         self.world_points_path = base_path / "world_points.csv"
@@ -101,6 +100,7 @@ class CaptureVolumeRepository:
             PersistenceError: If any write operation fails
         """
         try:
+            self.base_path.mkdir(parents=True, exist_ok=True)
             # Save components in order: data first
             capture_volume.camera_array.to_toml(self.camera_array_path)
             capture_volume.image_points.to_csv(self.image_points_path)

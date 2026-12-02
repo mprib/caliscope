@@ -8,6 +8,7 @@ for the undistortion rendering.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 
 import cv2
@@ -46,13 +47,12 @@ def _generate_synthetic_grid(width: int, height: int) -> NDArray:
     return frame
 
 
-def _grab_first_frame(extrinsic_dir: Path, cam_id: int) -> NDArray | None:
+def _grab_first_frame(video_path: Path | None, cam_id: int) -> NDArray | None:
     """Grab the first frame from a camera's video file."""
-    video_path = extrinsic_dir / f"cam_{cam_id}.mp4"
-    if not video_path.exists():
+    if video_path is None or not video_path.exists():
         return None
     try:
-        source = FrameSource(extrinsic_dir, cam_id, wanted_indices={0})
+        source = FrameSource.from_path(video_path, cam_id, wanted_indices={0})
         packet = source.next_frame()
         source.close()
         return packet.frame if packet is not None else None
@@ -81,7 +81,7 @@ class LensModelDialog(QDialog):
     def __init__(
         self,
         cameras: dict[int, CameraData],
-        extrinsic_dir: Path,
+        video_paths: Mapping[int, Path],
         task_manager: TaskManager,
         depth_ratios: dict[int, float | None] | None = None,
         initial_cam_id: int | None = None,
@@ -89,7 +89,7 @@ class LensModelDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._cameras = cameras
-        self._extrinsic_dir = extrinsic_dir
+        self._video_paths = dict(video_paths)
         self._task_manager = task_manager
         self._depth_ratios = depth_ratios or {}
         # First video frame per camera; None when the video could not be read.
@@ -220,10 +220,10 @@ class LensModelDialog(QDialog):
         if cam_id in self._frames_loading:
             return
         self._frames_loading.add(cam_id)
-        extrinsic_dir = self._extrinsic_dir
+        video_path = self._video_paths.get(cam_id)
 
         def worker(_token, _handle) -> tuple[int, NDArray | None]:
-            return cam_id, _grab_first_frame(extrinsic_dir, cam_id)
+            return cam_id, _grab_first_frame(video_path, cam_id)
 
         handle = self._task_manager.submit(worker, name=f"Lens model frame cam_id {cam_id}", auto_start=False)
         handle.completed.connect(self._on_first_frame_loaded, Qt.ConnectionType.QueuedConnection)

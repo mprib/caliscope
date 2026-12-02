@@ -11,7 +11,6 @@ import copy
 import logging
 import time
 from enum import Enum, auto
-from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,6 +23,7 @@ from caliscope.core.coverage_analysis import (
 )
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.workflow_status import WorkspaceIssue
+from caliscope.core.workspace_paths import VideoSet
 from caliscope.core.process_synchronized_recording import (
     FrameData,
     get_initial_thumbnails,
@@ -121,7 +121,8 @@ class MultiCameraProcessingPresenter(QObject):
         self._workspace_guide = workspace_guide
 
         # Configuration state (set externally)
-        self._recording_dir: Path | None = None
+        self._use_extrinsic_source: bool = False
+        self._explicit_video_set: VideoSet | None = None
         self._cameras: dict[int, CameraData] = {}
 
         # Processing state (managed internally)
@@ -161,6 +162,14 @@ class MultiCameraProcessingPresenter(QObject):
             TaskState.RUNNING,
         )
 
+    def _is_source_configured(self) -> bool:
+        return self._use_extrinsic_source or self._explicit_video_set is not None
+
+    def _current_video_set(self) -> VideoSet | None:
+        if self._use_extrinsic_source:
+            return self._workspace_guide.extrinsic_video_set()
+        return self._explicit_video_set
+
     @property
     def state(self) -> MultiCameraProcessingState:
         """Compute current state from internal reality - never stale."""
@@ -170,29 +179,48 @@ class MultiCameraProcessingPresenter(QObject):
         if self._is_task_active():
             return MultiCameraProcessingState.PROCESSING
 
-        if self._recording_dir is None or not self._cameras or self.missing_video_cam_ids:
+        if not self._is_source_configured() or not self._cameras or self.missing_video_cam_ids:
             return MultiCameraProcessingState.UNCONFIGURED
 
         return MultiCameraProcessingState.READY
 
     @property
     def missing_video_cam_ids(self) -> list[int]:
-        """Configured cameras whose cam_N.mp4 is absent from the recording directory."""
-        if self._recording_dir is None:
+        """Configured cameras whose video file is absent from the active source."""
+        if self._use_extrinsic_source:
+            return list(self._workspace_guide.assess_extrinsic_videos(self._cameras).missing_camera_ids)
+        if self._explicit_video_set is None:
             return []
-        return list(self._workspace_guide.assess_camera_videos(self._recording_dir, self._cameras).missing_camera_ids)
+        return sorted(
+            cam_id
+            for cam_id in self._cameras
+            if (path := self._explicit_video_set.videos.get(cam_id)) is None or not path.is_file()
+        )
 
     @property
     def workspace_issues(self) -> tuple[WorkspaceIssue, ...]:
-        """Everything the video feedback label should say about the recording dir."""
-        if self._recording_dir is None:
+        """Everything the video feedback label should say about the active source."""
+        if self._use_extrinsic_source:
+            return self._workspace_guide.assess_extrinsic_videos(self._cameras).issues
+        if self._explicit_video_set is None:
             return ()
-        return self._workspace_guide.assess_camera_videos(self._recording_dir, self._cameras).issues
+        issues: list[WorkspaceIssue] = []
+        for cam_id in self.missing_video_cam_ids:
+            path = self._explicit_video_set.videos.get(cam_id)
+            display = self._workspace_guide.display_path(path) if path is not None else f"cam_{cam_id}.mp4"
+            issues.append(
+                WorkspaceIssue(
+                    code="missing_camera_video",
+                    message=f"Missing video for camera {cam_id}: {display}.",
+                    relative_path=display,
+                )
+            )
+        return tuple(issues)
 
     @property
-    def recording_dir(self) -> Path | None:
-        """Current recording directory."""
-        return self._recording_dir
+    def video_set(self) -> VideoSet | None:
+        """Currently active resolved VideoSet."""
+        return self._current_video_set()
 
     @property
     def cameras(self) -> dict[int, CameraData]:
@@ -218,19 +246,26 @@ class MultiCameraProcessingPresenter(QObject):
     # Configuration Methods
     # -------------------------------------------------------------------------
 
-    def set_recording_dir(self, path: Path) -> None:
-        """Set the recording directory.
-
-        Resets any existing results and loads initial thumbnails.
-
-        Args:
-            path: Directory containing cam_N.mp4 and timestamps.csv
-        """
+    def set_extrinsic_source(self) -> None:
+        """Configure the presenter to follow the workspace's extrinsic video source."""
         if self.state == MultiCameraProcessingState.PROCESSING:
-            logger.warning("Cannot change recording_dir while processing")
+            logger.warning("Cannot change video source while processing")
             return
 
-        self._recording_dir = path
+        self._use_extrinsic_source = True
+        self._explicit_video_set = None
+        self._reset_results()
+        self._reset_thumbnails()
+        self._emit_state_changed()
+
+    def set_video_source(self, video_set: VideoSet) -> None:
+        """Configure the presenter with an explicit resolved VideoSet."""
+        if self.state == MultiCameraProcessingState.PROCESSING:
+            logger.warning("Cannot change video source while processing")
+            return
+
+        self._use_extrinsic_source = False
+        self._explicit_video_set = video_set
         self._reset_results()
         self._reset_thumbnails()
         self._emit_state_changed()
@@ -262,7 +297,7 @@ class MultiCameraProcessingPresenter(QObject):
         Drops thumbnails for videos that disappeared, loads thumbnails for
         videos that appeared, and re-emits state so the view follows the files.
         """
-        if self.state == MultiCameraProcessingState.PROCESSING or self._recording_dir is None:
+        if self.state == MultiCameraProcessingState.PROCESSING or not self._is_source_configured():
             return
 
         missing = set(self.missing_video_cam_ids)
@@ -335,14 +370,14 @@ class MultiCameraProcessingPresenter(QObject):
             logger.warning(f"Cannot start processing in state {self.state}")
             return
 
-        if self._recording_dir is None:
-            logger.error("recording_dir is None, cannot start")
+        video_set = self._current_video_set()
+        if video_set is None:
+            logger.error("video source is not configured, cannot start")
             return
 
-        logger.info(f"Starting multi-camera processing: {self._recording_dir}")
+        logger.info("Starting multi-camera processing")
 
         # Capture values for closure
-        recording_dir = self._recording_dir
         cameras = dict(self._cameras)
         tracker = self._tracker
         cam_ids = list(cameras.keys())
@@ -350,7 +385,7 @@ class MultiCameraProcessingPresenter(QObject):
         # Construct timestamps synchronously at the boundary (Amendment 6).
         # ValueError means incompatible videos -- emit failure and stay READY.
         try:
-            synced_timestamps = SynchronizedTimestamps.load(recording_dir, cam_ids)
+            synced_timestamps = SynchronizedTimestamps.from_video_set(video_set, cam_ids)
         except ValueError as e:
             logger.error(f"Cannot load timestamps: {e}")
             self.processing_failed.emit(str(e))
@@ -371,7 +406,7 @@ class MultiCameraProcessingPresenter(QObject):
 
         def worker(token: CancellationToken, handle: TaskHandle) -> ImagePoints:
             return process_synchronized_recording(
-                recording_dir=recording_dir,
+                video_paths=video_set.videos,
                 cameras=cameras,
                 tracker=tracker,
                 synced_timestamps=synced_timestamps,
@@ -570,18 +605,19 @@ class MultiCameraProcessingPresenter(QObject):
         """Drop cached thumbnails and load the first frame of every camera."""
         self._thumbnail_generation += 1
         self._thumbnails = {}
-        if self._recording_dir is not None and self._cameras:
+        if self._is_source_configured() and self._cameras:
             self._load_thumbnails(self._cameras)
 
     def _load_thumbnails(self, cameras: dict[int, CameraData]) -> None:
         """Decode first frames in a background task; results arrive on the GUI thread."""
-        assert self._recording_dir is not None
-        recording_dir = self._recording_dir
+        video_set = self._current_video_set()
+        assert video_set is not None
+        video_paths = dict(video_set.videos)
         cameras = dict(cameras)
         generation = self._thumbnail_generation
 
         def worker(_token: CancellationToken, _handle: TaskHandle) -> dict[int, NDArray[np.uint8]]:
-            return get_initial_thumbnails(recording_dir, cameras)
+            return get_initial_thumbnails(video_paths, cameras)
 
         handle = self._task_manager.submit(worker, name="Load thumbnails", auto_start=False)
         handle.completed.connect(

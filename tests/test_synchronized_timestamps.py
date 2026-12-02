@@ -174,26 +174,15 @@ class TestFromVideos:
         assert len(synced.cam_ids) == 4
         assert len(synced.sync_indices) > 0
 
-    def test_inferred_timestamps_csv_written(self, tmp_path: Path):
-        """from_videos persists inferred_timestamps.csv as an audit trail."""
+    def test_inferred_timestamps_does_not_write_to_input_dir(self, tmp_path: Path):
+        """from_videos infers timestamps purely in memory without writing to the input folder."""
         for cam_id in range(4):
             shutil.copy(EXTRINSIC_DIR / f"cam_{cam_id}.mp4", tmp_path / f"cam_{cam_id}.mp4")
 
         synced = SynchronizedTimestamps.from_videos(tmp_path, [0, 1, 2, 3])
 
-        inferred_path = tmp_path / "inferred_timestamps.csv"
-        assert inferred_path.exists()
-
-        df = pd.read_csv(inferred_path)
-        assert "cam_id" in df.columns
-        assert "frame_time" in df.columns
-
-        # Row count should equal sum of frame counts across all cameras
-        for cam_id in synced.cam_ids:
-            ft = synced.for_camera(cam_id)
-            expected_rows = len(ft.frame_times)
-            actual_rows = len(df[df["cam_id"] == cam_id])
-            assert actual_rows == expected_rows
+        assert len(synced.cam_ids) == 4
+        assert not (tmp_path / "inferred_timestamps.csv").exists()
 
     def test_raises_on_zero_frame_count(self, tmp_path: Path):
         """Raises ValueError for any video with zero frame count (corrupt file)."""
@@ -297,8 +286,8 @@ class TestLoad:
 
         synced = SynchronizedTimestamps.load(tmp_path, cam_ids=[0, 1, 2, 3])
         assert len(synced.sync_indices) > 0
-        # inferred_timestamps.csv should have been written
-        assert (tmp_path / "inferred_timestamps.csv").exists()
+        # Pure in-memory inference never writes inferred_timestamps.csv into the video folder
+        assert not (tmp_path / "inferred_timestamps.csv").exists()
 
 
 # ---------------------------------------------------------------------------

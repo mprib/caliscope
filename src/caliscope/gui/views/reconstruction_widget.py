@@ -242,7 +242,10 @@ class ReconstructionWidget(QWidget):
         empty_text = (
             ""
             if self._recording_list.count()
-            else "No recording session folders found. Add a named folder inside recordings/."
+            else (
+                "No recording sessions found. Add a folder inside recordings/ "
+                "or configure paths via File -> Configure Paths...."
+            )
         )
         self._recording_feedback_label.set_issues(self._presenter.workspace_issues, empty_text=empty_text)
 
@@ -380,8 +383,11 @@ class ReconstructionWidget(QWidget):
             self._process_btn.setEnabled(can_process)
 
         recording_dir = self._presenter.selected_recording_dir
-        self._recording_folder_link.set_folder(recording_dir)
-        self._recording_folder_link.setVisible(recording_dir is not None)
+        self._recording_folder_link.set_folder(
+            recording_dir,
+            unavailable_tooltip="Videos span multiple folders (configured via File -> Configure Paths...)",
+        )
+        self._recording_folder_link.setVisible(self._presenter.selected_recording is not None)
 
         # Progress bar visibility
         if state == ReconstructionState.RECONSTRUCTING:

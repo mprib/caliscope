@@ -4,7 +4,7 @@ import logging
 import uuid
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QThread
+from PySide6.QtCore import QObject, QThread, Signal
 
 from caliscope.task_manager.cancellation import CancellationToken
 from caliscope.task_manager.task_handle import TaskHandle
@@ -55,9 +55,12 @@ class TaskManager(QObject):
     without cleanup. Tracks active tasks and provides abort functionality.
     """
 
+    active_tasks_changed = Signal()
+
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._tasks: dict[str, tuple[TaskHandle, _WorkerThread]] = {}
+        self._non_blocking_ids: set[str] = set()
 
     def submit(
         self,
@@ -65,6 +68,7 @@ class TaskManager(QObject):
         name: str,
         task_id: str | None = None,
         auto_start: bool = False,
+        blocking: bool = True,
     ) -> TaskHandle:
         """Submit a task for background execution.
 
@@ -73,6 +77,8 @@ class TaskManager(QObject):
             name: Human-readable name for logging
             task_id: Optional identifier; auto-generated if not provided
             auto_start: If False, defer thread.start() until start_task() is called
+            blocking: If False, task is an idle/interactive helper (e.g. paused
+                video streamer) that should not block workspace reload or reset
 
         Returns:
             TaskHandle for monitoring/controlling the task
@@ -88,6 +94,9 @@ class TaskManager(QObject):
         thread.finished.connect(lambda: self._cleanup_task(task_id))
 
         self._tasks[task_id] = (handle, thread)
+        if not blocking:
+            self._non_blocking_ids.add(task_id)
+        self.active_tasks_changed.emit()
 
         if auto_start:
             logger.info(f"Starting task '{name}' (id={task_id})")
@@ -143,9 +152,11 @@ class TaskManager(QObject):
 
     def _cleanup_task(self, task_id: str) -> None:
         """Remove completed task from tracking dictionary."""
+        self._non_blocking_ids.discard(task_id)
         if task_id in self._tasks:
             handle, _ = self._tasks.pop(task_id)
             logger.debug(f"Cleaned up task '{handle.name}' (id={task_id})")
+            self.active_tasks_changed.emit()
 
     @property
     def running_tasks(self) -> list[TaskHandle]:
@@ -156,3 +167,8 @@ class TaskManager(QObject):
     def active_task_count(self) -> int:
         """Number of tasks currently tracked (any state)."""
         return len(self._tasks)
+
+    @property
+    def blocking_task_count(self) -> int:
+        """Number of tracked tasks that block workspace reload/reset."""
+        return sum(1 for task_id in self._tasks if task_id not in self._non_blocking_ids)

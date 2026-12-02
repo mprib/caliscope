@@ -27,18 +27,21 @@ def test_reconstruction_pipeline_produces_xyz_trc_and_overlay(tmp_path: Path):
     tracker = CharucoTracker(Charuco.from_toml(tmp_path / "charuco.toml"))
     recording_dir = tmp_path / "calibration" / "extrinsic"
     cam_ids = sorted(camera_array.cameras.keys())
+    video_paths = {cam_id: recording_dir / f"cam_{cam_id}.mp4" for cam_id in cam_ids}
+    before_input_entries = sorted(p.name for p in recording_dir.iterdir())
 
+    # Remove timestamps.csv to also verify pure in-memory inference writes nothing to input dir
     synced = SynchronizedTimestamps.load(recording_dir, cam_ids)
     assert synced.mean_fps > 0  # C2: usable rate, never 0/inf
 
-    tracker_dir = recording_dir / tracker.name
+    tracker_dir = tmp_path / "outputs" / "recordings" / "extrinsic" / tracker.name
     tracker_dir.mkdir(parents=True, exist_ok=True)
 
     # Stage 1 with the overlay sink wired exactly as the presenter wires it.
     recorder = OverlayVideoWriter(tracker_dir, tracker, synced.mean_fps, suffix=tracker.name)
     try:
         image_points = process_synchronized_recording(
-            recording_dir=recording_dir,
+            video_paths=video_paths,
             cameras=camera_array.cameras,
             tracker=tracker,
             synced_timestamps=synced,
@@ -58,6 +61,8 @@ def test_reconstruction_pipeline_produces_xyz_trc_and_overlay(tmp_path: Path):
     assert (tracker_dir / f"xyz_{tracker.name}.trc").exists()
     for cam_id in cam_ids:
         assert (tracker_dir / f"cam_{cam_id}_{tracker.name}.mp4").exists()
+    # Input video directory stays strictly unmodified
+    assert sorted(p.name for p in recording_dir.iterdir()) == before_input_entries
 
 
 if __name__ == "__main__":

@@ -39,8 +39,9 @@ def test_project_feedback_follows_directory_change(coordinator: WorkspaceCoordin
 
     assert "No extrinsic camera videos found" in feedback.text()
 
+    coordinator.poll_workspace_now()
     (extrinsic / "cam_0.mp4").touch()
-    coordinator._on_directory_changed(str(extrinsic))
+    coordinator.poll_workspace_now()
     qtbot.waitUntil(lambda: 0 in coordinator.camera_array.cameras)
 
     assert "No extrinsic camera videos found" not in feedback.text()
@@ -79,7 +80,7 @@ def test_reconstruction_folder_links_follow_selected_recording_and_results(
         session.mkdir()
         for cam_id in (0, 1):
             (session / f"cam_{cam_id}.mp4").touch()
-    coordinator._on_directory_changed(str(recordings))
+    coordinator.poll_workspace_now()
     tab = ReconstructionTab(coordinator)
     tab.show()
     presenter = tab._presenter
@@ -102,7 +103,7 @@ def test_reconstruction_folder_links_follow_selected_recording_and_results(
         qtbot.waitUntil(lambda: presenter.selected_recording == "beta" and recording_link.folder == recordings / "beta")
         output_path = presenter.xyz_output_path
         assert output_path is not None
-        output_path.parent.mkdir()
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.touch()
         presenter.refresh_from_workspace()
         qtbot.waitUntil(lambda: results_link.isVisible() and results_link.folder == output_path.parent)
@@ -126,8 +127,9 @@ def test_open_extract_tab_follows_extrinsic_videos(coordinator: WorkspaceCoordin
     assert label.isHidden()
     assert _camera_card_ids(tab) == [0, 1]
 
+    coordinator.poll_workspace_now()
     (extrinsic / "cam_1.mp4").unlink()
-    coordinator._on_directory_changed(str(extrinsic))
+    coordinator.poll_workspace_now()
 
     assert "Missing calibration/extrinsic/cam_1.mp4" in label.text()
     assert tuple(coordinator.camera_array.cameras) == (0, 1)
@@ -141,7 +143,7 @@ def test_open_extract_tab_follows_extrinsic_videos(coordinator: WorkspaceCoordin
 
     (extrinsic / "cam_1.mp4").touch()
     (extrinsic / "cam_2.mp4").touch()
-    coordinator._on_directory_changed(str(extrinsic))
+    coordinator.poll_workspace_now()
     qtbot.waitUntil(lambda: 2 in coordinator.camera_array.cameras)
 
     assert label.isHidden()
@@ -184,7 +186,7 @@ def test_reconstruction_tab_follows_nested_recording_changes_on_disk(
         "caliscope.gui.presenters.reconstruction_presenter.check_recording_dimensions",
         matching_dimensions,
     )
-    monkeypatch.setattr("caliscope.workspace_coordinator.RECORDING_POLL_INTERVAL_MS", 50)
+    monkeypatch.setattr("caliscope.workspace_coordinator.POLL_INTERVAL_MS", 50)
     monkeypatch.chdir(tmp_path.parent)
     relative_workspace = Path(tmp_path.name)
     coordinator = WorkspaceCoordinator(relative_workspace)
@@ -194,6 +196,8 @@ def test_reconstruction_tab_follows_nested_recording_changes_on_disk(
             1: CameraData(cam_id=1, size=(640, 480)),
         }
     )
+    coordinator.poll_workspace_now()
+    coordinator._poll_timer.start()
     tab = ReconstructionTab(coordinator)
     presenter = tab._presenter
 
@@ -216,7 +220,7 @@ def test_reconstruction_tab_follows_nested_recording_changes_on_disk(
         session = coordinator.workspace_guide.recording_dir / "walk"
         session.mkdir()
         qtbot.waitUntil(lambda: recording_list.count() == 1 and selected_name() == "walk")
-        assert str(session.resolve()) not in coordinator._watcher.directories()
+        assert not hasattr(coordinator, "_watcher")
 
         for cam_id in (0, 1):
             (session / f"cam_{cam_id}.mp4").touch()

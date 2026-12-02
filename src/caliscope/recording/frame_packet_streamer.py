@@ -376,35 +376,37 @@ class FramePacketStreamer:
 
 
 def create_streamer(
-    video_directory: Path,
+    video_path: Path,
     cam_id: int,
     rotation_count: int = 0,
     tracker: Tracker | None = None,
     fps_target: float | None = None,
     end_behavior: Literal["stop", "pause"] = "stop",
     pixel_format: PixelFormat = PixelFormat.BGR,
+    timestamps_path: Path | None = None,
 ) -> FramePacketStreamer:
     """Factory function to create a FramePacketStreamer.
 
     Convenience function that handles FrameSource and FrameTimestamps creation.
 
     Args:
-        video_directory: Directory containing cam_N.mp4 and optionally timestamps.csv.
+        video_path: Concrete path to the camera video file.
         cam_id: Camera identifier.
         rotation_count: Camera rotation (0, 1, 2, 3).
         tracker: Optional tracker for landmark detection.
         fps_target: Target FPS. None = unlimited.
         end_behavior: What to do at last frame. "stop" or "pause".
         pixel_format: Pixel format for frame decoding. Explicit opt-in; default is BGR.
+        timestamps_path: Optional explicit timestamps.csv path. When None, timestamps
+            are inferred from video metadata in memory.
 
     Returns:
         Configured FramePacketStreamer ready to start().
     """
-    frame_source = FrameSource(video_directory, cam_id, pixel_format=pixel_format)
+    frame_source = FrameSource.from_path(video_path, cam_id, pixel_format=pixel_format)
 
-    timing_csv = video_directory / "timestamps.csv"
-    if timing_csv.exists():
-        frame_timestamps = FrameTimestamps.from_csv(timing_csv, cam_id)
+    if timestamps_path is not None and timestamps_path.exists():
+        frame_timestamps = FrameTimestamps.from_csv(timestamps_path, cam_id)
     else:
         frame_timestamps = FrameTimestamps.inferred(frame_source.fps, frame_source.frame_count)
 

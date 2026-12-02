@@ -53,6 +53,7 @@ class Style(StrEnum):
     SECONDARY_TEXT = "secondary_text"
     ERROR_TEXT = "error_text"
     WARNING_TEXT = "warning_text"
+    SUCCESS_TEXT = "success_text"
     LINK_TEXT = "link_text"
     MEDIA_SURFACE = "media_surface"
     PLACEHOLDER_BOX = "placeholder_box"
@@ -437,6 +438,10 @@ def build_app_stylesheet(tokens: ThemeTokens) -> str:
         }}
         QLabel[{_STYLE_PROPERTY}="{Style.WARNING_TEXT}"] {{
             color: {tokens.warning};
+            background: transparent;
+        }}
+        QLabel[{_STYLE_PROPERTY}="{Style.SUCCESS_TEXT}"] {{
+            color: {tokens.success};
             background: transparent;
         }}
         QLabel[{_STYLE_PROPERTY}="{Style.LINK_TEXT}"] {{

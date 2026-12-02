@@ -1,10 +1,16 @@
+import errno
 import logging
-from pathlib import Path
+import queue
+import stat
+import threading
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime
-from typing import NamedTuple
+from pathlib import Path
+from typing import Literal
 
 import cv2
-from PySide6.QtCore import QObject, QFileSystemWatcher, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from caliscope.task_manager import TaskHandle, TaskManager
 
@@ -26,7 +32,8 @@ from caliscope.repositories.calibration_targets_repository import (
 )
 from caliscope.core.capture_volume import CaptureVolume
 from caliscope.core.constraints import ConstraintSet
-from caliscope.core.workflow_status import WorkflowStatus
+from caliscope.core.workflow_status import WorkflowStatus, WorkspaceIssue
+from caliscope.core.workspace_paths import InputPaths, InputSource, normalize_workspace_dir
 from caliscope.persistence import PersistenceError
 from caliscope.repositories.intrinsic_report_repository import IntrinsicReportRepository
 from caliscope.recording import read_video_properties
@@ -34,7 +41,7 @@ from caliscope.core.point_data import ImagePoints
 from caliscope.trackers.charuco_tracker import CharucoTracker
 from caliscope.trackers.chessboard_tracker import ChessboardTracker
 from caliscope.trackers.aruco_tracker import ArucoTracker
-from caliscope.workspace_guide import WorkspaceGuide
+from caliscope.workspace_guide import WorkspaceGuide, _CAMERA_VIDEO_PATTERN, probe_path
 from caliscope.gui.presenters.extrinsic_calibration_presenter import (
     ExtrinsicCalibrationPresenter,
 )
@@ -45,14 +52,173 @@ from caliscope.packets import PointPacket
 
 logger = logging.getLogger(__name__)
 
-RECORDING_POLL_INTERVAL_MS = 2000
+POLL_INTERVAL_MS = 2000
+
+_FileFingerprint = tuple[int, int, int, int]  # (st_dev, st_ino, st_mtime_ns, st_size)
+_FileState = _FileFingerprint | Literal["missing", "error"]
 
 
-class _SessionSnapshot(NamedTuple):
-    """Direct-child names and canonical video (mtime_ns, size) of one session."""
+@dataclass(frozen=True)
+class _SourceSnapshot:
+    """Immutable filesystem snapshot of one logical video source."""
 
-    names: frozenset[str]
-    videos: dict[Path, tuple[int, int]]
+    names: frozenset[str] | Literal["error"]
+    videos: dict[int, _FileState]
+    timestamps: _FileState
+
+
+@dataclass(frozen=True)
+class _WorkspaceSnapshot:
+    """Immutable snapshot of all workspace input sources for off-thread polling."""
+
+    intrinsic: _SourceSnapshot
+    extrinsic: _SourceSnapshot
+    recording_root_names: frozenset[str] | Literal["error"]
+    recordings: dict[str, _SourceSnapshot]
+
+
+def _scan_file(path: Path) -> _FileState:
+    try:
+        st = path.stat()
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return "missing"
+        return "error"
+    if stat.S_ISREG(st.st_mode):
+        return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+    return "missing"
+
+
+def _scan_folder_source(
+    directory: Path,
+    *,
+    check_timestamps: bool,
+    explicit_timestamps: Path | None = None,
+) -> _SourceSnapshot:
+    try:
+        entries = list(directory.iterdir())
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            ts_state: _FileState = _scan_file(explicit_timestamps) if explicit_timestamps is not None else "missing"
+            return _SourceSnapshot(names=frozenset(), videos={}, timestamps=ts_state)
+        return _SourceSnapshot(names="error", videos={}, timestamps="error")
+
+    names = frozenset(entry.name for entry in entries)
+    videos: dict[int, _FileState] = {}
+    for entry in entries:
+        match = _CAMERA_VIDEO_PATTERN.fullmatch(entry.name)
+        if match is not None:
+            cam_id = int(match.group(1))
+            videos[cam_id] = _scan_file(entry)
+
+    if explicit_timestamps is not None:
+        timestamps = _scan_file(explicit_timestamps)
+    elif check_timestamps:
+        timestamps = _scan_file(directory / "timestamps.csv")
+    else:
+        timestamps = "missing"
+    return _SourceSnapshot(names=names, videos=videos, timestamps=timestamps)
+
+
+def _scan_input_source(
+    source: InputSource | None,
+    default_dir: Path,
+    *,
+    check_timestamps: bool,
+) -> _SourceSnapshot:
+    if source is None:
+        return _scan_folder_source(default_dir, check_timestamps=check_timestamps)
+    if not source.is_valid:
+        return _SourceSnapshot(names=frozenset(), videos={}, timestamps="missing")
+    if source.folder is not None:
+        return _scan_folder_source(
+            source.folder,
+            check_timestamps=check_timestamps,
+            explicit_timestamps=source.timestamps if check_timestamps else None,
+        )
+    assert source.files is not None
+    videos: dict[int, _FileState] = {cam_id: _scan_file(path) for cam_id, path in source.files.items()}
+    timestamps: _FileState = (
+        _scan_file(source.timestamps) if (check_timestamps and source.timestamps is not None) else "missing"
+    )
+    return _SourceSnapshot(names=frozenset(), videos=videos, timestamps=timestamps)
+
+
+def _scan_workspace_snapshot(workspace_dir: Path, inputs: InputPaths) -> _WorkspaceSnapshot:
+    """Pure off-thread scan of all workspace inputs. Touches zero Qt objects."""
+    intrinsic_dir = workspace_dir / "calibration" / "intrinsic"
+    extrinsic_dir = workspace_dir / "calibration" / "extrinsic"
+    recording_dir = workspace_dir / "recordings"
+
+    intrinsic = _scan_input_source(inputs.intrinsic, intrinsic_dir, check_timestamps=False)
+    extrinsic = _scan_input_source(inputs.extrinsic, extrinsic_dir, check_timestamps=True)
+
+    recordings: dict[str, _SourceSnapshot] = {}
+    recording_root_names: frozenset[str] | Literal["error"]
+    try:
+        root_entries = list(recording_dir.iterdir())
+        recording_root_names = frozenset(entry.name for entry in root_entries)
+        for entry in root_entries:
+            if probe_path(entry) == "dir" and entry.name not in inputs.recordings:
+                recordings[entry.name] = _scan_folder_source(entry, check_timestamps=True)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            recording_root_names = frozenset()
+        else:
+            recording_root_names = "error"
+
+    for name, source in inputs.recordings.items():
+        recordings[name] = _scan_input_source(source, recording_dir / name, check_timestamps=True)
+
+    return _WorkspaceSnapshot(
+        intrinsic=intrinsic,
+        extrinsic=extrinsic,
+        recording_root_names=recording_root_names,
+        recordings=recordings,
+    )
+
+
+def _poll_worker(
+    workspace_dir: Path,
+    inputs: InputPaths,
+    out_queue: queue.Queue[_WorkspaceSnapshot],
+    in_flight: threading.Event,
+) -> None:
+    """Daemon thread entrypoint: holds zero QObject references."""
+    try:
+        snapshot = _scan_workspace_snapshot(workspace_dir, inputs)
+        out_queue.put(snapshot)
+    finally:
+        in_flight.clear()
+
+
+def _ensure_default_dir(path: Path) -> None:
+    """Create a default workspace input directory without crashing on dangling symlinks."""
+    try:
+        if path.is_symlink() or path.exists():
+            return
+        # Check ancestors inside workspace for dangling symlinks before mkdir(parents=True)
+        for parent in path.parents:
+            if parent.is_symlink() and not parent.exists():
+                logger.warning(f"Skipping directory creation under dangling symlink parent: {parent}")
+                return
+            if parent.exists():
+                break
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning(f"Could not ensure default directory {path}: {exc}")
+
+
+def _has_persisted_calibration_state(cam: CameraData) -> bool:
+    """True if a camera carries calibration parameters or user settings worth preserving."""
+    return (
+        cam.matrix is not None
+        or cam.distortions is not None
+        or cam.rotation is not None
+        or cam.translation is not None
+        or cam.rotation_count != 0
+        or cam.ignore
+    )
 
 
 class WorkspaceCoordinator(QObject):
@@ -72,28 +238,36 @@ class WorkspaceCoordinator(QObject):
     intrinsic_target_changed = Signal()  # Emitted when intrinsic target config is updated
     extrinsic_target_changed = Signal()  # Emitted when extrinsic target config is updated
     status_changed = Signal()  # Deferred: fires after filesystem operations complete
-    recording_directory_changed = Signal(Path)  # Recording root or immediate session changed
-    recording_video_changed = Signal(Path)  # Canonical recording video changed
+    recording_sessions_changed = Signal()  # Recording root or session list changed
+    recording_session_changed = Signal(str)  # Specific recording session changed
     calibration_changed = Signal()  # Camera array changed, use for reconstruction refresh
 
     def __init__(self, workspace_dir: Path):
         super().__init__()
-        self.workspace = workspace_dir
+        self.workspace = normalize_workspace_dir(workspace_dir)
 
-        # Initialize repositories with explicit file paths
-        self.settings_repository = ProjectSettingsRepository(workspace_dir / "project_settings.toml")
-        self.camera_repository = CameraArrayRepository(workspace_dir / "camera_array.toml")
-        self.targets_repository = CalibrationTargetsRepository(workspace_dir / "calibration" / "targets")
-        self.intrinsic_report_repository = IntrinsicReportRepository(
-            workspace_dir / "calibration" / "intrinsic" / "reports"
-        )
+        # Initialize settings and workspace guide first so repositories route
+        # outputs through WorkspaceGuide.
+        self.settings_repository = ProjectSettingsRepository(self.workspace / "project_settings.toml")
+        self.camera_repository = CameraArrayRepository(self.workspace / "camera_array.toml")
+
+        inputs = self.settings_repository.get_input_paths(self.workspace)
+        logger.info("Building workspace guide")
+        self.workspace_guide = WorkspaceGuide(self.workspace, inputs)
+
+        # Safely ensure default input directories exist only for non-overridden sources
+        if inputs.intrinsic is None:
+            _ensure_default_dir(self.workspace_guide.intrinsic_dir)
+        if inputs.extrinsic is None:
+            _ensure_default_dir(self.workspace_guide.extrinsic_dir)
+        _ensure_default_dir(self.workspace_guide.recording_dir)
+
+        self.targets_repository = CalibrationTargetsRepository(self.workspace_guide.targets_dir)
+        self.intrinsic_report_repository = IntrinsicReportRepository(self.workspace_guide.intrinsic_reports_dir)
 
         # CaptureVolume (extrinsic calibration system)
-        # Capture volume lives as a sibling to the tracker extraction directory.
-        # Extraction writes to .../ARUCO/image_points.csv, capture volume saves to .../capture_volume/.
-        self.capture_volume_repository = CaptureVolumeRepository(
-            workspace_dir / "calibration" / "extrinsic" / "capture_volume"
-        )
+        # Generated outputs live under <workspace>/outputs/extrinsic/.
+        self.capture_volume_repository = CaptureVolumeRepository(self.workspace_guide.capture_volume_dir)
         self._capture_volume: CaptureVolume | None = None
 
         # Initialize project files if they don't exist
@@ -102,14 +276,16 @@ class WorkspaceCoordinator(QObject):
         # streams will be used to play back recorded video with tracked markers to select frames
         self.camera_array = CameraArray({})  # empty camera array at init
 
-        logger.info("Building workspace guide")
-        self.workspace_guide = WorkspaceGuide(self.workspace)
-        self.workspace_guide.intrinsic_dir.mkdir(exist_ok=True, parents=True)
-        self.workspace_guide.extrinsic_dir.mkdir(exist_ok=True, parents=True)
-        self.workspace_guide.recording_dir.mkdir(exist_ok=True, parents=True)
+        # Off-GUI-thread polling via daemon thread + queue.Queue (started after load_workspace)
+        self._workspace_snapshot: _WorkspaceSnapshot | None = None
+        self._poll_queue: queue.Queue[_WorkspaceSnapshot] = queue.Queue()
+        self._poll_in_flight = threading.Event()
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(POLL_INTERVAL_MS)
+        self._poll_timer.timeout.connect(self._on_poll_tick)
 
-        # Watch calibration directories for file changes
-        self._setup_filesystem_watcher()
+        # Load-time / revalidation camera issues (e.g. resolution mismatch, unreadable video)
+        self._camera_validation_issues: dict[int, tuple[WorkspaceIssue, ...]] = {}
 
         # Centralized task management for background operations
         self.task_manager = TaskManager(parent=self)
@@ -124,100 +300,82 @@ class WorkspaceCoordinator(QObject):
         # Global intrinsic calibration settings
         self._intrinsic_frame_skip: int = 5
 
-    def _setup_filesystem_watcher(self) -> None:
-        """Watch calibration and recording roots, and poll recording sessions.
-
-        Only directories the workspace keeps are watched. Session folders and
-        their videos are polled instead: on Windows, Qt's watcher can hang in
-        removePaths() after a watched folder nested in another watched folder
-        is deleted.
-        """
-        self._watcher = QFileSystemWatcher(parent=self)
-
-        dirs_to_watch = [
-            self.workspace_guide.intrinsic_dir,
-            self.workspace_guide.extrinsic_dir,
-            self.workspace_guide.recording_dir,
-        ]
-
-        for dir_path in dirs_to_watch:
-            if dir_path.exists():
-                self._watcher.addPath(str(dir_path.resolve()))
-                logger.debug(f"Watching directory: {dir_path}")
-
-        self._watcher.directoryChanged.connect(self._on_directory_changed)
-
-        self._recording_snapshot = self._snapshot_recordings()
-        self._recording_poll_timer = QTimer(self)
-        self._recording_poll_timer.setInterval(RECORDING_POLL_INTERVAL_MS)
-        self._recording_poll_timer.timeout.connect(self._poll_recordings)
-        self._recording_poll_timer.start()
-
-    def _snapshot_recordings(self) -> dict[Path, _SessionSnapshot]:
-        """Return each session's entry names and canonical video stats."""
-        recording_dir = self.workspace_guide.recording_dir
-        snapshot: dict[Path, _SessionSnapshot] = {}
-        try:
-            session_dirs = [path for path in recording_dir.iterdir() if path.is_dir()]
-        except OSError:
-            return snapshot
-
-        recording_root = recording_dir.absolute()
-        for session_dir in session_dirs:
-            session_path = recording_root / session_dir.name
+    def _on_poll_tick(self) -> None:
+        """Drain completed background poll snapshots and launch the next scan if idle."""
+        latest: _WorkspaceSnapshot | None = None
+        while True:
             try:
-                names = frozenset(path.name for path in session_dir.iterdir())
-                videos: dict[Path, tuple[int, int]] = {}
-                for cam_id in self.workspace_guide.get_cam_ids_in_dir(session_dir):
-                    # Keyed by the in-session path, so replacing a linked video
-                    # with a regular file reads as an edit of the same video.
-                    video = session_path / f"cam_{cam_id}.mp4"
-                    stat = video.stat()
-                    videos[video] = (stat.st_mtime_ns, stat.st_size)
-            except OSError:
-                # The session changed mid-scan. The next poll sees it settled.
-                continue
-            snapshot[session_path] = _SessionSnapshot(names, videos)
-        return snapshot
+                latest = self._poll_queue.get_nowait()
+            except queue.Empty:
+                break
 
-    def _poll_recordings(self, *, root_changed: bool = False) -> None:
-        """Emit recording signals for what changed since the last snapshot.
+        if latest is not None:
+            self._apply_workspace_snapshot(latest)
 
-        root_changed forces a root notice for a watcher event, which also
-        covers loose files at the root that no session snapshot records.
-        """
-        previous = self._recording_snapshot
-        current = self._snapshot_recordings()
-        self._recording_snapshot = current
+        if not self._poll_in_flight.is_set():
+            self._poll_in_flight.set()
+            thread = threading.Thread(
+                target=_poll_worker,
+                args=(self.workspace, self.workspace_guide.inputs, self._poll_queue, self._poll_in_flight),
+                daemon=True,
+            )
+            thread.start()
 
-        changed = root_changed or previous.keys() != current.keys()
-        if changed:
-            self.recording_directory_changed.emit(self.workspace_guide.recording_dir.absolute())
-        for session_dir in previous.keys() & current.keys():
-            before, after = previous[session_dir], current[session_dir]
-            if before.names != after.names:
-                self.recording_directory_changed.emit(session_dir)
+    def poll_workspace_now(self) -> None:
+        """Synchronously scan and apply one workspace snapshot (useful for deterministic tests)."""
+        snapshot = _scan_workspace_snapshot(self.workspace, self.workspace_guide.inputs)
+        self._apply_workspace_snapshot(snapshot)
+
+    def _apply_workspace_snapshot(self, current: _WorkspaceSnapshot) -> None:
+        """Diff current snapshot against previous and emit logical signals on GUI thread."""
+        previous = self._workspace_snapshot
+        if previous is None:
+            self._workspace_snapshot = current
+            return
+
+        # Preserve prior sub-snapshots on transient unreadable root/source errors
+        merged_recordings = dict(current.recordings)
+        if current.recording_root_names == "error":
+            merged_recordings = dict(previous.recordings)
+            merged_root_names = previous.recording_root_names
+        else:
+            merged_root_names = current.recording_root_names
+            for name, snap in list(merged_recordings.items()):
+                if snap.names == "error" and name in previous.recordings:
+                    merged_recordings[name] = previous.recordings[name]
+
+        merged_intrinsic = previous.intrinsic if current.intrinsic.names == "error" else current.intrinsic
+        merged_extrinsic = previous.extrinsic if current.extrinsic.names == "error" else current.extrinsic
+
+        merged = _WorkspaceSnapshot(
+            intrinsic=merged_intrinsic,
+            extrinsic=merged_extrinsic,
+            recording_root_names=merged_root_names,
+            recordings=merged_recordings,
+        )
+        self._workspace_snapshot = merged
+
+        changed = False
+        calibration_changed = merged.intrinsic != previous.intrinsic or merged.extrinsic != previous.extrinsic
+        if calibration_changed:
+            self._discover_new_cameras()
+            changed = True
+
+        root_changed = (
+            merged.recording_root_names != previous.recording_root_names
+            or previous.recordings.keys() != merged.recordings.keys()
+        )
+        if root_changed:
+            self.recording_sessions_changed.emit()
+            changed = True
+
+        for session_name in previous.recordings.keys() & merged.recordings.keys():
+            if previous.recordings[session_name] != merged.recordings[session_name]:
+                self.recording_session_changed.emit(session_name)
                 changed = True
-            for video, stats in after.videos.items():
-                if video in before.videos and before.videos[video] != stats:
-                    self.recording_video_changed.emit(video)
-                    changed = True
+
         if changed:
             self.status_changed.emit()
-
-    def _on_directory_changed(self, path: str) -> None:
-        """Handle filesystem change in watched directory."""
-        logger.info(f"Directory changed: {path}")
-        changed_path = Path(path).absolute()
-        if changed_path.resolve() in {
-            self.workspace_guide.intrinsic_dir.resolve(),
-            self.workspace_guide.extrinsic_dir.resolve(),
-        }:
-            self._discover_new_cameras()
-        if changed_path.resolve() == self.workspace_guide.recording_dir.resolve():
-            self._poll_recordings(root_changed=True)
-            return
-        self.status_changed.emit()
 
     @property
     def expected_cam_ids(self) -> set[int]:
@@ -233,7 +391,7 @@ class WorkspaceCoordinator(QObject):
     def extrinsic_image_points_path(self) -> Path:
         """Path to 2D observations from extrinsic calibration extraction."""
         tracker_name = self.targets_repository.get_extrinsic_tracker_name()
-        return self.workspace_guide.extrinsic_dir / tracker_name / "image_points.csv"
+        return self.workspace_guide.extrinsic_image_points_path(tracker_name)
 
     @property
     def cameras_tab_enabled(self) -> bool:
@@ -299,19 +457,22 @@ class WorkspaceCoordinator(QObject):
         Returns:
             TaskHandle for connecting completion callbacks.
         """
+        baseline_holder: list[_WorkspaceSnapshot | None] = [None]
 
         def worker(token, _handle):
             if token.is_cancelled:
                 return
 
-            # Load camera array if any calibration videos exist
-            has_intrinsic = self.workspace_guide.all_instrinsic_mp4s_available()
-            has_extrinsic = self.workspace_guide.all_extrinsic_mp4s_available()
-            if has_intrinsic or has_extrinsic:
-                logger.info("Loading camera array (calibration videos available)")
-                self.load_camera_array()
-            else:
-                logger.info("Skipping camera array load (no calibration videos)")
+            # Capture baseline snapshot BEFORE camera discovery so files added
+            # mid-load are never silently missed by the first poll diff.
+            baseline_holder[0] = _scan_workspace_snapshot(self.workspace, self.workspace_guide.inputs)
+
+            if token.is_cancelled:
+                return
+
+            # Always load persisted camera_array.toml and discover any available cameras
+            logger.info("Loading camera array")
+            self.load_camera_array()
 
             if token.is_cancelled:
                 return
@@ -336,6 +497,10 @@ class WorkspaceCoordinator(QObject):
         handle = self.task_manager.submit(worker, name="load_workspace", auto_start=False)
 
         def _on_workspace_loaded(_: object) -> None:
+            if self._workspace_snapshot is None and baseline_holder[0] is not None:
+                self._workspace_snapshot = baseline_holder[0]
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
             # This runs after the worker has overlaid bundle-authoritative
             # cameras, so observers receive one complete calibration snapshot.
             self.calibration_changed.emit()
@@ -348,22 +513,18 @@ class WorkspaceCoordinator(QObject):
         self.task_manager.start_task(handle.task_id)
 
     def all_extrinsics_estimated(self) -> bool:
-        """
-        Check if full extrinsic calibration is complete.
+        """Check if full extrinsic calibration is complete.
 
-        At this point, the capture volume tab should be available.
+        Finished calibration does not require the external extrinsic input drive
+        to remain mounted.
         """
         cameras_good = self.camera_array.all_extrinsics_calibrated()
         logger.info(f"All extrinsics calculated: {cameras_good}")
 
-        # Check for calibration data in CaptureVolume system
         point_estimates_good = self.capture_volume_repository.camera_array_path.exists()
         logger.info(f"Point estimates available: {point_estimates_good}")
 
-        all_data_available = self.workspace_guide.all_extrinsic_mp4s_available()
-        logger.info(f"All underlying data available: {all_data_available}")
-
-        return cameras_good and point_estimates_good and all_data_available
+        return cameras_good and point_estimates_good
 
     def _reconstruction_cam_ids(self) -> set[int]:
         """Camera IDs required by the camera array used for reconstruction."""
@@ -395,6 +556,12 @@ class WorkspaceCoordinator(QObject):
         # 2D extraction complete check
         extraction_complete = self.extrinsic_image_points_path.exists()
 
+        validation_issues = tuple(
+            issue
+            for cam_id in sorted(self._camera_validation_issues)
+            for issue in self._camera_validation_issues[cam_id]
+        )
+
         return WorkflowStatus(
             camera_count=camera_count,
             cam_ids=sorted(expected_cam_ids),
@@ -407,7 +574,7 @@ class WorkspaceCoordinator(QObject):
             cameras_have_resolution=self.camera_array.all_cameras_have_resolution(),
             extrinsic_videos_available=(bool(expected_cam_ids) and not extrinsic_assessment.missing_camera_ids),
             extrinsic_videos_missing=list(extrinsic_assessment.missing_camera_ids),
-            extrinsic_video_issues=extrinsic_assessment.issues,
+            extrinsic_video_issues=(*extrinsic_assessment.issues, *validation_issues),
             extrinsic_2d_extraction_complete=extraction_complete,
             extrinsic_calibration_complete=self.all_extrinsics_estimated(),
             recording_names=list(recording_assessments),
@@ -415,11 +582,91 @@ class WorkspaceCoordinator(QObject):
             recording_issues=recording_issues,
         )
 
+    def _probe_camera_resolutions(
+        self,
+        cam_ids: Collection[int],
+        existing_cameras: dict[int, CameraData],
+    ) -> tuple[dict[int, tuple[int, int]], dict[int, tuple[WorkspaceIssue, ...]]]:
+        """Read video headers for cam_ids off the GUI thread and return sizes + issues."""
+        discovered_sizes: dict[int, tuple[int, int]] = {}
+        issues_by_cam: dict[int, tuple[WorkspaceIssue, ...]] = {}
+
+        intrinsic_videos = self.workspace_guide.intrinsic_video_set().videos
+        extrinsic_videos = self.workspace_guide.extrinsic_video_set().videos
+
+        for cam_id in sorted(set(cam_ids)):
+            cam_issues: list[WorkspaceIssue] = []
+            intrinsic_path = intrinsic_videos.get(cam_id)
+            extrinsic_path = extrinsic_videos.get(cam_id)
+
+            i_size: tuple[int, int] | None = None
+            e_size: tuple[int, int] | None = None
+
+            if intrinsic_path is not None and probe_path(intrinsic_path) == "file":
+                try:
+                    i_size = read_video_properties(intrinsic_path)["size"]
+                except Exception as exc:
+                    display = self.workspace_guide.display_path(intrinsic_path)
+                    cam_issues.append(
+                        WorkspaceIssue(
+                            code="unreadable_video",
+                            message=f"Could not read intrinsic video for camera {cam_id} ({display}): {exc}",
+                            relative_path=display,
+                        )
+                    )
+
+            if extrinsic_path is not None and probe_path(extrinsic_path) == "file":
+                try:
+                    e_size = read_video_properties(extrinsic_path)["size"]
+                except Exception as exc:
+                    display = self.workspace_guide.display_path(extrinsic_path)
+                    cam_issues.append(
+                        WorkspaceIssue(
+                            code="unreadable_video",
+                            message=f"Could not read extrinsic video for camera {cam_id} ({display}): {exc}",
+                            relative_path=display,
+                        )
+                    )
+
+            if i_size is not None and e_size is not None and i_size != e_size:
+                display = self.workspace_guide.display_path(extrinsic_path) if extrinsic_path else None
+                cam_issues.append(
+                    WorkspaceIssue(
+                        code="resolution_mismatch",
+                        message=(
+                            f"Resolution mismatch for camera {cam_id}: "
+                            f"intrinsic {i_size[0]}x{i_size[1]} vs extrinsic {e_size[0]}x{e_size[1]}."
+                        ),
+                        relative_path=display,
+                    )
+                )
+            else:
+                detected_size = i_size or e_size
+                if detected_size is not None:
+                    existing = existing_cameras.get(cam_id)
+                    if existing is not None and existing.size != detected_size:
+                        path_for_display = extrinsic_path or intrinsic_path
+                        display = self.workspace_guide.display_path(path_for_display) if path_for_display else None
+                        cam_issues.append(
+                            WorkspaceIssue(
+                                code="resolution_mismatch",
+                                message=(
+                                    f"Camera {cam_id} video resolution {detected_size[0]}x{detected_size[1]} "
+                                    f"does not match calibrated resolution {existing.size[0]}x{existing.size[1]}."
+                                ),
+                                relative_path=display,
+                            )
+                        )
+                    elif existing is None:
+                        discovered_sizes[cam_id] = detected_size
+
+            if cam_issues:
+                issues_by_cam[cam_id] = tuple(cam_issues)
+
+        return discovered_sizes, issues_by_cam
+
     def _discover_new_cameras(self) -> None:
-        """Add canonical camera files that appeared after workspace loading."""
-        # An empty in-memory array has nothing unsaved to lose (bundle overlays
-        # only exist once cameras are loaded), so start from the persisted file
-        # rather than overwriting it with a freshly discovered subset.
+        """Discover newly appeared cameras and revalidate video resolutions off-thread."""
         camera_array_changed = False
         if not self.camera_array.cameras:
             self.camera_array = self.camera_repository.load()
@@ -427,40 +674,40 @@ class WorkspaceCoordinator(QObject):
         if camera_array_changed:
             self.calibration_changed.emit()
 
-        intrinsic_ids = set(self.workspace_guide.get_cam_ids_in_dir(self.workspace_guide.intrinsic_dir))
-        extrinsic_ids = set(self.workspace_guide.get_cam_ids_in_dir(self.workspace_guide.extrinsic_dir))
-        new_cam_ids = sorted((intrinsic_ids | extrinsic_ids) - set(self.camera_array.cameras))
-        if not new_cam_ids:
+        extrinsic_ids = set(self.workspace_guide.extrinsic_video_set().videos.keys())
+        all_cam_ids = sorted(extrinsic_ids | set(self.camera_array.cameras))
+        if not all_cam_ids:
+            if self._camera_validation_issues:
+                self._camera_validation_issues = {}
+                self.status_changed.emit()
             return
 
-        # Reading video headers is file I/O; keep it off the GUI thread.
-        def worker(_token, _handle) -> dict[int, tuple[int, int]]:
-            sizes: dict[int, tuple[int, int]] = {}
-            for cam_id in new_cam_ids:
-                try:
-                    size = self._read_camera_size(cam_id)
-                except Exception as error:
-                    logger.warning("Could not add camera %s from new video files: %s", cam_id, error)
-                    continue
-                if size is not None:
-                    sizes[cam_id] = size
-            return sizes
+        existing_snapshot = dict(self.camera_array.cameras)
+
+        def worker(_token, _handle) -> tuple[dict[int, tuple[int, int]], dict[int, tuple[WorkspaceIssue, ...]]]:
+            return self._probe_camera_resolutions(all_cam_ids, existing_snapshot)
 
         handle = self.task_manager.submit(worker, name="Discover cameras", auto_start=False)
         handle.completed.connect(self._on_new_camera_sizes_read, Qt.ConnectionType.QueuedConnection)
         self.task_manager.start_task(handle.task_id)
 
-    def _on_new_camera_sizes_read(self, sizes: dict[int, tuple[int, int]]) -> None:
-        """Add cameras whose video headers were read in the background."""
+    def _on_new_camera_sizes_read(
+        self,
+        result: tuple[dict[int, tuple[int, int]], dict[int, tuple[WorkspaceIssue, ...]]],
+    ) -> None:
+        """Apply discovered camera sizes and updated validation issues on the GUI thread."""
+        sizes, issues_by_cam = result
+        issues_changed = issues_by_cam != self._camera_validation_issues
+        self._camera_validation_issues = issues_by_cam
+
         added = False
         for cam_id, size in sizes.items():
-            # A later discovery or load may have added the camera meanwhile.
             if cam_id not in self.camera_array.cameras:
                 self.camera_array.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
                 added = True
         if added:
-            self.camera_repository.save(self.camera_array)
             self.calibration_changed.emit()
+        if added or issues_changed:
             self.status_changed.emit()
 
     def update_intrinsic_target_type(self, target_type: IntrinsicTargetType) -> None:
@@ -544,23 +791,34 @@ class WorkspaceCoordinator(QObject):
             return CharucoTracker(charuco)
 
     def load_camera_array(self):
-        """Load camera array from persistence and detect new cameras from video files.
+        """Load camera array from persistence, discover new extrinsic cameras, and validate resolutions.
 
-        Discovers cameras from the union of intrinsic and extrinsic directories.
-        Also loads any persisted intrinsic calibration reports for overlay restoration.
+        Follows Command-Query Separation: loading never writes uncalibrated camera
+        stubs back to camera_array.toml, and extra intrinsic videos never expand
+        the project's camera set. Resolution mismatches and unreadable videos are
+        recorded as non-fatal WorkspaceIssues rather than aborting workspace load.
         """
         self.camera_array = self.camera_repository.load()
 
-        intrinsic_ids = set(self.workspace_guide.get_cam_ids_in_dir(self.workspace_guide.intrinsic_dir))
-        extrinsic_ids = set(self.workspace_guide.get_cam_ids_in_dir(self.workspace_guide.extrinsic_dir))
-        all_cam_ids = intrinsic_ids | extrinsic_ids
+        extrinsic_ids = set(self.workspace_guide.extrinsic_video_set().videos.keys())
 
-        for cam_id in sorted(all_cam_ids):
-            if cam_id not in self.camera_array.cameras:
-                size = self._read_camera_size(cam_id)
-                if size is not None:
-                    self.camera_array.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
-                    self.camera_repository.save(self.camera_array)
+        # Drop stale uncalibrated stubs left over from earlier discovery that are
+        # no longer present in the extrinsic source.
+        stale_uncalibrated = [
+            cam_id
+            for cam_id, cam in self.camera_array.cameras.items()
+            if cam_id not in extrinsic_ids and not _has_persisted_calibration_state(cam)
+        ]
+        for cam_id in stale_uncalibrated:
+            del self.camera_array.cameras[cam_id]
+
+        all_cam_ids = sorted(extrinsic_ids | set(self.camera_array.cameras))
+
+        discovered_sizes, issues_by_cam = self._probe_camera_resolutions(all_cam_ids, self.camera_array.cameras)
+        self._camera_validation_issues = issues_by_cam
+
+        for cam_id, size in discovered_sizes.items():
+            self.camera_array.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
 
         # Load any persisted intrinsic reports for overlay restoration
         self._intrinsic_reports = self.intrinsic_report_repository.load_all()
@@ -576,10 +834,14 @@ class WorkspaceCoordinator(QObject):
         """
         from caliscope.exceptions import CalibrationError
 
-        intrinsic_path = self.workspace_guide.intrinsic_dir / f"cam_{cam_id}.mp4"
-        extrinsic_path = self.workspace_guide.extrinsic_dir / f"cam_{cam_id}.mp4"
+        intrinsic_path = self.workspace_guide.intrinsic_video_set().videos.get(cam_id)
+        extrinsic_path = self.workspace_guide.extrinsic_video_set().videos.get(cam_id)
 
-        if intrinsic_path.exists() and extrinsic_path.exists():
+        has_intrinsic = intrinsic_path is not None and intrinsic_path.exists()
+        has_extrinsic = extrinsic_path is not None and extrinsic_path.exists()
+
+        if has_intrinsic and has_extrinsic:
+            assert intrinsic_path is not None and extrinsic_path is not None
             i_props = read_video_properties(intrinsic_path)
             e_props = read_video_properties(extrinsic_path)
             if i_props["size"] != e_props["size"]:
@@ -587,9 +849,11 @@ class WorkspaceCoordinator(QObject):
                     f"Resolution mismatch for cam_{cam_id}: intrinsic {i_props['size']} vs extrinsic {e_props['size']}"
                 )
             size = i_props["size"]
-        elif intrinsic_path.exists():
+        elif has_intrinsic:
+            assert intrinsic_path is not None
             size = read_video_properties(intrinsic_path)["size"]
-        elif extrinsic_path.exists():
+        elif has_extrinsic:
+            assert extrinsic_path is not None
             size = read_video_properties(extrinsic_path)["size"]
         else:
             logger.warning(f"No video found for cam_{cam_id}")
@@ -613,9 +877,9 @@ class WorkspaceCoordinator(QObject):
             raise ValueError(f"No camera data for cam_id {cam_id}")
 
         camera = self.camera_array.cameras[cam_id]
-        video_path = self.workspace_guide.intrinsic_dir / f"cam_{cam_id}.mp4"
+        video_path = self.workspace_guide.intrinsic_video_set().videos.get(cam_id)
 
-        if not video_path.exists():
+        if video_path is None or not video_path.exists():
             raise ValueError(f"No intrinsic video for cam_id {cam_id}")
 
         # Get cached data for overlay restoration
@@ -736,6 +1000,7 @@ class WorkspaceCoordinator(QObject):
             constraint_factory=constraint_factory,
             project_settings=self.settings_repository,
             extrinsic_target_type=extrinsic_target_type,
+            video_paths_provider=lambda: dict(self.workspace_guide.extrinsic_video_set().videos),
         )
 
         # Wire signal directly - no passthrough needed
@@ -754,11 +1019,8 @@ class WorkspaceCoordinator(QObject):
             image_points: 2D observations from synchronized video processing
             tracker_name: Tracker name for subfolder (e.g., "CHARUCO")
         """
-        # Ensure the tracker directory exists
-        tracker_dir = self.workspace_guide.extrinsic_dir / tracker_name
-        tracker_dir.mkdir(parents=True, exist_ok=True)
-
-        output_path = tracker_dir / "image_points.csv"
+        output_path = self.workspace_guide.extrinsic_image_points_path(tracker_name)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         image_points.to_csv(output_path)
 
         logger.info(f"Persisted extrinsic image points: {len(image_points.df)} observations to {output_path}")
@@ -895,6 +1157,6 @@ class WorkspaceCoordinator(QObject):
         pool shutdown with configurable timeout.
         """
         logger.info("WorkspaceCoordinator cleanup initiated")
-        self._recording_poll_timer.stop()
+        self._poll_timer.stop()
         self.task_manager.shutdown(timeout_ms=5000)
         logger.info("WorkspaceCoordinator cleanup complete")

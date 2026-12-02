@@ -11,11 +11,12 @@ EXTRINSIC_DIR = Path(__file__).parent / "sessions" / "4_cam_recording" / "calibr
 
 
 def test_real_video_dimensions_match_and_preserve_width_height_order() -> None:
-    assessment = check_recording_dimensions(EXTRINSIC_DIR, ((0, (1280, 720)),))
+    videos = {0: EXTRINSIC_DIR / "cam_0.mp4"}
+    assessment = check_recording_dimensions(videos, ((0, (1280, 720)),))
 
     assert assessment.is_compatible
     assert assessment.outcomes[0].actual_size == (1280, 720)
-    assert not check_recording_dimensions(EXTRINSIC_DIR, ((0, (720, 1280)),)).is_compatible
+    assert not check_recording_dimensions(videos, ((0, (720, 1280)),)).is_compatible
 
 
 def test_checks_sorted_noncontiguous_cameras_and_collects_mismatches(
@@ -31,8 +32,9 @@ def test_checks_sorted_noncontiguous_cameras_and_collects_mismatches(
 
     monkeypatch.setattr("caliscope.recording.recording_validation.read_video_dimensions", fake_read)
 
+    videos = {cam_id: tmp_path / f"cam_{cam_id}.mp4" for cam_id in (2, 7, 11)}
     assessment = check_recording_dimensions(
-        tmp_path,
+        videos,
         ((11, (640, 480)), (2, (1920, 1080)), (7, (1920, 1080))),
     )
 
@@ -51,7 +53,8 @@ def test_reports_media_and_calibration_errors_for_every_camera(tmp_path: Path, m
 
     monkeypatch.setattr("caliscope.recording.recording_validation.read_video_dimensions", fake_read)
 
-    assessment = check_recording_dimensions(tmp_path, ((3, None), (9, (640, 480))))
+    videos = {3: tmp_path / "cam_3.mp4", 9: tmp_path / "cam_9.mp4"}
+    assessment = check_recording_dimensions(videos, ((3, None), (9, (640, 480))))
 
     invalid_calibration, unreadable_video = assessment.outcomes
     assert invalid_calibration.cam_id == 3
@@ -64,4 +67,4 @@ def test_reports_media_and_calibration_errors_for_every_camera(tmp_path: Path, m
 
 
 def test_empty_expected_set_is_not_compatible(tmp_path: Path) -> None:
-    assert not check_recording_dimensions(tmp_path, ()).is_compatible
+    assert not check_recording_dimensions({}, ()).is_compatible

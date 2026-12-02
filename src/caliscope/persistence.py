@@ -111,6 +111,21 @@ def load_project_settings(path: Path) -> dict[str, Any]:
         raise PersistenceError(f"Failed to load project settings from {path}: {e}") from e
 
 
+def _strip_none_recursive(value: Any) -> Any:
+    """Recursively remove None entries and empty nested tables for TOML serialization."""
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in value.items():
+            if v is None:
+                continue
+            nested = _strip_none_recursive(v)
+            if isinstance(nested, dict) and not nested:
+                continue
+            cleaned[k] = nested
+        return cleaned
+    return value
+
+
 def save_project_settings(settings: dict[str, Any], path: Path) -> None:
     """Save project settings to TOML file.
 
@@ -118,8 +133,7 @@ def save_project_settings(settings: dict[str, Any], path: Path) -> None:
         PersistenceError: If serialization or write fails
     """
     try:
-        # Filter out None values
-        data_to_save = {k: v for k, v in settings.items() if v is not None}
+        data_to_save = _strip_none_recursive(settings)
         _safe_write_toml(data_to_save, path)
     except Exception as e:
         raise PersistenceError(f"Failed to save project settings to {path}: {e}") from e

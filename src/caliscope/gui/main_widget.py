@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import subprocess
 import sys
 from collections import deque
@@ -14,9 +15,11 @@ from PySide6.QtCore import QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QMainWindow,
     QMenu,
+    QMessageBox,
     QTabWidget,
     QWidget,
 )
@@ -36,6 +39,7 @@ from caliscope.gui.widgets.welcome_widget import WelcomeWidget
 
 if TYPE_CHECKING:
     from caliscope.task_manager import TaskHandle
+    from caliscope.workspace_coordinator import WorkspaceCoordinator
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +49,7 @@ class MainWindow(QMainWindow):
         super(MainWindow, self).__init__()
 
         self.app_settings = rtoml.load(APP_SETTINGS_PATH)
+        self.coordinator: WorkspaceCoordinator | None = None
 
         # Bumped on every launch_workspace so a relaunch invalidates any pending
         # deferred tab build from a previous project (see _build_next_deferred_tab).
@@ -86,8 +91,9 @@ class MainWindow(QMainWindow):
         self._cleanup_tabs()
 
         # Coordinator cleanup (TaskManager shutdown)
-        if hasattr(self, "coordinator"):
+        if self.coordinator is not None:
             self.coordinator.cleanup()
+            self.coordinator = None
 
         logger.info("Application cleanup complete")
         super().closeEvent(event)
@@ -124,6 +130,7 @@ class MainWindow(QMainWindow):
 
     def connect_menu_actions(self):
         self.open_project_action.triggered.connect(self.create_new_project_folder)
+        self.configure_paths_action.triggered.connect(self.open_configure_paths_dialog)
         app = QApplication.instance()
         assert app is not None
         self.exit_pyxy3d_action.triggered.connect(app.quit)
@@ -146,6 +153,10 @@ class MainWindow(QMainWindow):
 
         self.file_menu.addMenu(self.open_recent_project_submenu)
         ###################################################################
+
+        self.configure_paths_action = QAction("Configure Paths...", self)
+        self.configure_paths_action.setEnabled(False)
+        self.file_menu.addAction(self.configure_paths_action)
 
         self.open_log_directory_action = QAction("Open Log Directory", self)
         self.file_menu.addAction(self.open_log_directory_action)
@@ -205,7 +216,7 @@ class MainWindow(QMainWindow):
         # Same invalidation contract as _build_next_deferred_tab: a relaunch or
         # app close bumped the generation, so a queued completed signal from a
         # torn-down coordinator must not build tabs against it.
-        if gen != self._build_generation:
+        if gen != self._build_generation or self.coordinator is None:
             return
         self.central_tab = QTabWidget(self)
         self.setCentralWidget(self.central_tab)
@@ -217,7 +228,13 @@ class MainWindow(QMainWindow):
         logger.info("Building Project setup tab")
         self.project_tab = ProjectSetupView(self.coordinator)
         self.project_tab.tab_navigation_requested.connect(self._navigate_to_tab)
+        self.project_tab.configure_paths_requested.connect(self.open_configure_paths_dialog)
+        self.project_tab.reset_calibration_requested.connect(self._on_reset_calibration_requested)
         self.central_tab.addTab(self.project_tab, TabName.PROJECT)
+
+        # Enable Configure Paths as soon as the Project tab is built so a failing
+        # deferred tab builder can never lock out the repair dialog.
+        self.configure_paths_action.setEnabled(True)
 
         self.coordinator.status_changed.connect(self._refresh_tab_enablement)
 
@@ -272,6 +289,7 @@ class MainWindow(QMainWindow):
         from caliscope.gui.cameras_tab_widget import CamerasTabWidget
         from caliscope.gui.widgets.cameras_info_placeholder import CamerasInfoPlaceholder
 
+        assert self.coordinator is not None
         if self.coordinator.cameras_tab_enabled:
             logger.info("Building Intrinsics tab with intrinsic calibration")
             self.cameras_tab_widget: QWidget = CamerasTabWidget(self.coordinator)
@@ -284,6 +302,7 @@ class MainWindow(QMainWindow):
     def _make_multi_camera_tab(self) -> tuple[QWidget, bool]:
         from caliscope.gui.multi_camera_processing_tab import MultiCameraProcessingTab
 
+        assert self.coordinator is not None
         enabled = self.coordinator.multi_camera_tab_enabled
         if enabled:
             logger.info("Building Extract tab (multi-camera processing)")
@@ -295,6 +314,7 @@ class MainWindow(QMainWindow):
     def _make_calibrate_tab(self) -> tuple[QWidget, bool]:
         from caliscope.gui.extrinsic_calibration_tab import ExtrinsicCalibrationTab
 
+        assert self.coordinator is not None
         enabled = self.coordinator.capture_volume_tab_enabled
         if enabled:
             logger.info("Creating ExtrinsicCalibrationTab")
@@ -307,6 +327,7 @@ class MainWindow(QMainWindow):
     def _make_reconstruction_tab(self) -> tuple[QWidget, bool]:
         from caliscope.gui.reconstruction_tab import ReconstructionTab
 
+        assert self.coordinator is not None
         enabled = self.coordinator.reconstruction_tab_enabled
         if enabled:
             logger.info("Creating reconstruction tab")
@@ -374,6 +395,8 @@ class MainWindow(QMainWindow):
         Called when Coordinator.status_changed fires (filesystem change,
         calibration complete, etc.).
         """
+        if self.coordinator is None:
+            return
         # Update enabled state for each tab. The Intrinsics tab is exempt: it
         # stays enabled and shows a placeholder until intrinsic videos exist.
         self.central_tab.setTabEnabled(
@@ -394,6 +417,8 @@ class MainWindow(QMainWindow):
 
     def _maybe_replace_dummy_tabs(self) -> None:
         """Replace dummy widgets with real tabs when they become enabled."""
+        if self.coordinator is None:
+            return
         if self.coordinator.cameras_tab_enabled:
             self._replace_placeholder_tab(TabName.INTRINSICS)
         if self.coordinator.multi_camera_tab_enabled:
@@ -423,9 +448,9 @@ class MainWindow(QMainWindow):
             self.setCentralWidget(central)
 
         # Tear down existing coordinator to avoid orphaned thread pools
-        if hasattr(self, "coordinator"):
+        if self.coordinator is not None:
             self.coordinator.cleanup()
-            del self.coordinator
+            self.coordinator = None
 
         # Show loading state on welcome widget and flush the paint
         # before the blocking WorkspaceCoordinator constructor
@@ -433,6 +458,7 @@ class MainWindow(QMainWindow):
 
         self.open_project_action.setEnabled(False)
         self.open_recent_project_submenu.setEnabled(False)
+        self.configure_paths_action.setEnabled(False)
 
         app = QApplication.instance()
         if app is not None:
@@ -441,29 +467,80 @@ class MainWindow(QMainWindow):
         from caliscope.workspace_coordinator import WorkspaceCoordinator
 
         logger.info(f"Launching session with config file stored in {path_to_workspace}")
-        # Leak-safety invariant: a settings error raises inside WorkspaceCoordinator.__init__
-        # before its TaskManager is constructed, so the synchronous failure path below leaks
-        # nothing (no threads exist yet to orphan).
+        gen = self._build_generation
         try:
             self.coordinator = WorkspaceCoordinator(Path(path_to_workspace))
             logger.info("Initiate coordinator loading")
             handle = self.coordinator.load_workspace()
         except Exception as e:
-            self._on_load_failed(type(e).__name__, str(e))
+            self._on_load_failed(type(e).__name__, str(e), gen=gen)
             return None
 
-        handle.completed.connect(lambda _result, gen=self._build_generation: self.build_central_tabs(gen))
-        handle.failed.connect(self._on_load_failed)
+        handle.completed.connect(lambda _result, gen=gen: self.build_central_tabs(gen))
+        handle.failed.connect(lambda exc_type, message, gen=gen: self._on_load_failed(exc_type, message, gen=gen))
         self.coordinator.start_load(handle)
         return handle
 
-    def _on_load_failed(self, exc_type: str, message: str) -> None:
+    def _on_load_failed(self, exc_type: str, message: str, *, gen: int | None = None) -> None:
+        if gen is not None and gen != self._build_generation:
+            return
         logger.error(f"Workspace load failed: {exc_type}: {message}")
+        if self.coordinator is not None:
+            self.coordinator.cleanup()
+            self.coordinator = None
         central = self.centralWidget()
         if isinstance(central, WelcomeWidget):
             central.set_error(message)
         self.open_project_action.setEnabled(True)
         self.open_recent_project_submenu.setEnabled(True)
+        self.configure_paths_action.setEnabled(False)
+
+    def open_configure_paths_dialog(self) -> None:
+        """Open File -> Configure Paths... and reload workspace after Apply & Reload."""
+        if self.coordinator is None:
+            return
+        from caliscope.gui.widgets.configure_paths_dialog import ConfigurePathsDialog
+
+        workspace_path = str(self.coordinator.workspace)
+        dialog = ConfigurePathsDialog(self.coordinator, parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.launch_workspace(workspace_path)
+
+    def _on_reset_calibration_requested(self) -> None:
+        """Confirm and clear camera_array.toml + outputs/extrinsic/, then reload."""
+        if self.coordinator is None:
+            return
+        if self.coordinator.task_manager.blocking_task_count > 0:
+            QMessageBox.warning(
+                self,
+                "Tasks Running",
+                "Wait for active background tasks to finish before resetting calibration.",
+            )
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Reset Calibration",
+            "Reset camera_array.toml and clear outputs/extrinsic/ so cameras are re-detected from current videos?\n\n"
+            "Your input videos and recording outputs will not be modified.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        workspace_path = self.coordinator.workspace
+        camera_toml = self.coordinator.camera_repository.path
+        extrinsic_out = self.coordinator.workspace_guide.extrinsic_output_dir
+        try:
+            camera_toml.unlink(missing_ok=True)
+            if extrinsic_out.exists():
+                shutil.rmtree(extrinsic_out)
+        except OSError as exc:
+            QMessageBox.critical(self, "Reset Failed", f"Could not reset calibration files: {exc}")
+            return
+
+        self.launch_workspace(str(workspace_path))
 
     def find_tab_index_by_title(self, title: str) -> int:
         for index in range(self.central_tab.count()):

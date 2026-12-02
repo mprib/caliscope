@@ -175,15 +175,21 @@ def scan_video_index(video_path: Path) -> VideoIndex:
 
         all_pts: list[int] = []
         keyframe_pts: set[int] = set()
+        n_discarded = 0
         result: VideoIndex | None = None
 
         for packet in container.demux(stream):
             # PyAV emits a trailing dummy flush packet at stream end.
             if packet.pts is None and packet.dts is None and packet.size == 0:
                 continue
-            if packet.is_discard or packet.is_corrupt:
+            if packet.is_corrupt:
                 result = _unusable("discard_or_corrupt_packet")
                 break
+            if packet.is_discard:
+                # MP4 edit lists (elst) mark trimmed packets with AV_PKT_FLAG_DISCARD;
+                # stream.frames includes them, while container.decode() skips them.
+                n_discarded += 1
+                continue
             if packet.pts is None:
                 result = _unusable("missing_pts")
                 break
@@ -197,7 +203,7 @@ def scan_video_index(video_path: Path) -> VideoIndex:
                 result = _unusable("no_keyframes")
             elif any(display_pts[i] == display_pts[i + 1] for i in range(len(display_pts) - 1)):
                 result = _unusable("duplicate_pts")
-            elif stream.frames > 0 and len(display_pts) != stream.frames:
+            elif stream.frames > 0 and (len(display_pts) + n_discarded) != stream.frames:
                 result = _unusable("packet_frame_count_mismatch")
             else:
                 keyframe_indices = tuple(i for i, pts in enumerate(display_pts) if pts in keyframe_pts)

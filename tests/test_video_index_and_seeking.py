@@ -263,7 +263,7 @@ class _DummyContainer:
         (
             [
                 _DummyPacket(0, is_keyframe=True),
-                _DummyPacket(1, is_discard=True),
+                _DummyPacket(1, is_corrupt=True),
             ],
             2,
             "discard_or_corrupt_packet",
@@ -316,15 +316,16 @@ def test_scan_video_index_unusable_reasons(
     assert vi.unusable_reason == expected_reason
 
 
-def test_scan_video_index_skips_trailing_flush_packet(tmp_path: Path) -> None:
+def test_scan_video_index_skips_trailing_flush_and_discard_packets(tmp_path: Path) -> None:
     dummy_file = tmp_path / "flush_ok.mp4"
     dummy_file.write_bytes(b"placeholder")
     packets = [
         _DummyPacket(0, dts=0, size=100, is_keyframe=True),
         _DummyPacket(1, dts=1, size=100, is_keyframe=False),
+        _DummyPacket(2, dts=2, size=100, is_keyframe=False, is_discard=True),  # MP4 elst trimmed frame
         _DummyPacket(None, dts=None, size=0, is_keyframe=False),  # PyAV flush packet
     ]
-    with patch("caliscope.recording.video_utils.av.open", return_value=_DummyContainer(packets, stream_frames=2)):
+    with patch("caliscope.recording.video_utils.av.open", return_value=_DummyContainer(packets, stream_frames=3)):
         vi = scan_video_index(dummy_file)
     assert vi.usable
     assert vi.display_pts == (0, 1)

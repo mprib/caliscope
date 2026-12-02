@@ -510,7 +510,7 @@ class MainWindow(QMainWindow):
         """Confirm and clear camera_array.toml + outputs/extrinsic/, then reload."""
         if self.coordinator is None:
             return
-        if self.coordinator.task_manager.active_task_count > 0:
+        if self.coordinator.task_manager.blocking_task_count > 0:
             QMessageBox.warning(
                 self,
                 "Tasks Running",

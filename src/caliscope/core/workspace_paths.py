@@ -71,6 +71,21 @@ def validate_session_name(name: str) -> str | None:
     return None
 
 
+def validate_camera_filename(filename: str) -> str | None:
+    """Return an error message if a camera filename is not a valid bare filename, else None."""
+    if not filename or not filename.strip():
+        return "Camera filename cannot be empty."
+    if filename != filename.strip():
+        return f"Camera filename '{filename}' cannot have leading or trailing whitespace."
+    if filename in (".", ".."):
+        return f"Camera filename '{filename}' is not allowed."
+    if "/" in filename or "\\" in filename:
+        return f"Camera filename '{filename}' must be a bare filename without path separators."
+    if filename.endswith((" ", ".")):
+        return f"Camera filename '{filename}' cannot end with a space or period."
+    return None
+
+
 def _is_inside_outputs(path: Path, workspace_dir: Path) -> bool:
     """Pure lexical check whether a declared path targets <workspace>/outputs/."""
     ws = normalize_workspace_dir(workspace_dir)
@@ -144,14 +159,31 @@ class InputPaths:
     intrinsic: InputSource | None = None
     extrinsic: InputSource | None = None
     recordings: Mapping[str, InputSource] = field(default_factory=dict)
+    camera_filenames: Mapping[int, str] = field(default_factory=dict)
+    camera_filenames_issues: tuple[WorkspaceIssue, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.recordings, MappingProxyType):
             object.__setattr__(self, "recordings", MappingProxyType(dict(self.recordings)))
+        if not isinstance(self.camera_filenames, MappingProxyType):
+            object.__setattr__(self, "camera_filenames", MappingProxyType(dict(self.camera_filenames)))
+        if not isinstance(self.camera_filenames_issues, tuple):
+            object.__setattr__(self, "camera_filenames_issues", tuple(self.camera_filenames_issues))
 
     @property
     def has_overrides(self) -> bool:
-        return self.intrinsic is not None or self.extrinsic is not None or bool(self.recordings)
+        return (
+            bool(self.camera_filenames)
+            or self.intrinsic is not None
+            or self.extrinsic is not None
+            or bool(self.recordings)
+        )
+
+    def expected_filename(self, cam_id: int) -> str:
+        """Return the configured bare filename for cam_id, or default cam_N.mp4."""
+        if self.camera_filenames and cam_id in self.camera_filenames:
+            return self.camera_filenames[cam_id]
+        return f"cam_{cam_id}.mp4"
 
 
 def _invalid_source(label: str, message: str) -> InputSource:
@@ -320,7 +352,78 @@ def parse_input_paths(raw_inputs: Any, workspace_dir: Path) -> InputPaths:
     elif raw_recordings is not None:
         recordings["_invalid"] = _invalid_source("recordings", "expected a table of named recording sessions.")
 
-    return InputPaths(intrinsic=intrinsic, extrinsic=extrinsic, recordings=recordings)
+    camera_filenames: dict[int, str] = {}
+    camera_filenames_issues: list[WorkspaceIssue] = []
+    raw_cam_names = raw_inputs.get("camera_filenames")
+    if isinstance(raw_cam_names, Mapping):
+        seen_names: dict[str, int] = {}
+        for raw_key, raw_val in raw_cam_names.items():
+            key_str = str(raw_key)
+            if not isinstance(raw_key, str) or not _CAM_ID_KEY_PATTERN.match(key_str):
+                camera_filenames_issues.append(
+                    WorkspaceIssue(
+                        code="invalid_input_config",
+                        message=(
+                            f"Invalid camera ID key '{raw_key}' in [inputs.camera_filenames]: "
+                            "use canonical integers ('0', '1', ...)."
+                        ),
+                        relative_path="project_settings.toml",
+                    )
+                )
+                continue
+            if not isinstance(raw_val, str):
+                camera_filenames_issues.append(
+                    WorkspaceIssue(
+                        code="invalid_input_config",
+                        message=(
+                            f"Invalid filename for camera {key_str} in [inputs.camera_filenames]: expected a string."
+                        ),
+                        relative_path="project_settings.toml",
+                    )
+                )
+                continue
+            fname_err = validate_camera_filename(raw_val)
+            if fname_err is not None:
+                camera_filenames_issues.append(
+                    WorkspaceIssue(
+                        code="invalid_input_config",
+                        message=f"Invalid [inputs.camera_filenames] entry for camera {key_str}: {fname_err}",
+                        relative_path="project_settings.toml",
+                    )
+                )
+                continue
+            cam_id = int(key_str)
+            folded = raw_val.casefold()
+            if folded in seen_names:
+                camera_filenames_issues.append(
+                    WorkspaceIssue(
+                        code="invalid_input_config",
+                        message=(
+                            f"Duplicate filename in [inputs.camera_filenames]: "
+                            f"camera {seen_names[folded]} and camera {cam_id} both use '{raw_val}'."
+                        ),
+                        relative_path="project_settings.toml",
+                    )
+                )
+                continue
+            seen_names[folded] = cam_id
+            camera_filenames[cam_id] = raw_val
+    elif raw_cam_names is not None:
+        camera_filenames_issues.append(
+            WorkspaceIssue(
+                code="invalid_input_config",
+                message="Invalid [inputs.camera_filenames] section: expected a table mapping camera IDs to filenames.",
+                relative_path="project_settings.toml",
+            )
+        )
+
+    return InputPaths(
+        intrinsic=intrinsic,
+        extrinsic=extrinsic,
+        recordings=recordings,
+        camera_filenames=camera_filenames,
+        camera_filenames_issues=tuple(camera_filenames_issues),
+    )
 
 
 def _serialize_input_source(source: InputSource, workspace_dir: Path) -> dict[str, Any] | None:
@@ -341,6 +444,8 @@ def _serialize_input_source(source: InputSource, workspace_dir: Path) -> dict[st
 def serialize_input_paths(inputs: InputPaths, workspace_dir: Path) -> dict[str, Any] | None:
     """Serialize InputPaths to a TOML-ready dict, omitting None values and empty tables."""
     data: dict[str, Any] = {}
+    if inputs.camera_filenames:
+        data["camera_filenames"] = {str(cam_id): fname for cam_id, fname in sorted(inputs.camera_filenames.items())}
     if inputs.intrinsic is not None:
         serialized = _serialize_input_source(inputs.intrinsic, workspace_dir)
         if serialized:

@@ -237,8 +237,9 @@ if __name__ == "__main__":
 
     # Run a basic test
     print("Testing process_synchronized_recording...")
+    video_paths = {cam_id: RECORDING_DIR / f"cam_{cam_id}.mp4" for cam_id in cams}
     image_points = process_synchronized_recording(
-        RECORDING_DIR,
+        video_paths,
         cams,
         trk,
         synced,

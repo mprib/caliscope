@@ -166,27 +166,31 @@ workspace/
                 └── xyz_ONNX_rtmpose_t_halpe26.trc
 ```
 
-## External Video Paths and Arbitrary Filenames
+## External Video Paths and Custom Camera Filenames
 
 You do not need to copy or rename raw videos into the workspace.
-Open **File -> Configure Paths...** to point intrinsic calibration, extrinsic calibration, or recording sessions to external locations.
+Open **File -> Configure Paths...** to point intrinsic calibration, extrinsic calibration, or recording sessions to external folders and inspect which camera files are found or missing before reloading.
 
-Each source supports three modes:
-
-- **Default:** reads `cam_N.mp4` from the standard workspace folder.
-- **External Folder:** reads `cam_N.mp4` (and optional `timestamps.csv`) from any directory on disk or a network share.
-- **Explicit Camera Files:** maps each integer camera ID to any video file path, supporting arbitrary filenames, multiple folders, and optional explicit `timestamps.csv`.
+- **External folders:** select any source in the left list and browse to a folder on disk or a network share.
+  Use **+ Add Recording...** to add an external recording session folder or import a folder of recording subfolders.
+- **Project-wide camera filenames:** by default, folder sources expect `cam_N.mp4`.
+  Click **Edit Filenames...** (or follow the prompt when a folder contains other videos) to map each camera ID to an exact filename such as `front.mp4` or `right_top.mp4` across every folder in the project.
+- **Per-camera relinking:** click **Relink...** on any row in the resolved camera table to point a single camera in that source at a different video file, and click the revert button to return to the folder rule.
 
 Caliscope saves these overrides under `[inputs]` in `project_settings.toml` and reloads the workspace when you click **Apply & Reload**.
 Because all generated artifacts live under `outputs/` in the workspace, external source folders are never modified.
 
 ```toml
+[inputs.camera_filenames]
+"0" = "front.mp4"
+"1" = "right_top.mp4"
+
 [inputs.extrinsic]
 folder = "/data/rig_a/extrinsics"
 
 [inputs.recordings.walk_01.files]
-"0" = "/data/day1/GX010042.MP4"
-"1" = "/data/day1/GX010043.MP4"
+"0" = "/data/day1/front.mp4"
+"1" = "/data/backup/right_top_fix.mp4"
 ```
 
 ## Output Files

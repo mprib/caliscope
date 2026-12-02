@@ -150,10 +150,21 @@ class WorkspaceGuide:
     # VideoSet resolution
     # -------------------------------------------------------------------------
 
+    def expected_filename_for(self, cam_id: int) -> str:
+        """Return the expected bare filename for cam_id (custom map or cam_N.mp4)."""
+        return self.inputs.expected_filename(cam_id)
+
     def _folder_video_set(self, directory: Path, *, include_timestamps: bool = True) -> VideoSet:
         videos: dict[int, Path] = {}
-        for cam_id in self.get_cam_ids_in_dir(directory):
-            videos[cam_id] = directory / f"cam_{cam_id}.mp4"
+        if self.inputs.camera_filenames:
+            if probe_path(directory) == "dir":
+                for cam_id, filename in sorted(self.inputs.camera_filenames.items()):
+                    candidate = directory / filename
+                    if probe_path(candidate) == "file":
+                        videos[cam_id] = candidate
+        else:
+            for cam_id in self.get_cam_ids_in_dir(directory):
+                videos[cam_id] = directory / f"cam_{cam_id}.mp4"
         timestamps: Path | None = None
         if include_timestamps:
             ts_path = directory / "timestamps.csv"
@@ -257,9 +268,14 @@ class WorkspaceGuide:
         *,
         check_timestamps: bool = False,
     ) -> CameraVideoAssessment:
-        """Assess direct-child cam_N.mp4 files in any directory against a camera set."""
+        """Assess camera video files in any directory against a camera set.
+
+        When project-wide `[inputs.camera_filenames]` is configured, resolves each
+        `(cam_id, filename)` directly inside `directory`. Otherwise scans direct-child
+        `cam_N.mp4` files.
+        """
         camera_ids: list[int] = []
-        file_issues: list[WorkspaceIssue] = []
+        file_issues: list[WorkspaceIssue] = list(self.inputs.camera_filenames_issues)
         broken_cam_ids: set[int] = set()
 
         dir_kind = probe_path(directory)
@@ -268,60 +284,92 @@ class WorkspaceGuide:
             if issue is not None:
                 file_issues.append(issue)
         elif dir_kind == "dir":
-            try:
-                entries = sorted(directory.iterdir(), key=lambda item: item.name.casefold())
-            except OSError as exc:
-                code = "symlink_loop" if exc.errno == errno.ELOOP else "unreadable_path"
-                display = self.display_path(directory)
-                file_issues.append(
-                    WorkspaceIssue(
-                        code=code,
-                        message=f"Cannot read video folder {display}: {exc.strerror or exc}.",
-                        relative_path=display,
-                    )
-                )
-                entries = []
-
-            for path in entries:
-                entry_kind = probe_path(path)
-                match = _CAMERA_VIDEO_PATTERN.fullmatch(path.name)
-
-                if entry_kind in ("broken_symlink", "symlink_loop", "unreadable"):
-                    if match is not None or path.suffix.casefold() == ".mp4":
-                        if match is not None:
-                            broken_cam_ids.add(int(match.group(1)))
-                        issue = self._issue_for_bad_path(path, entry_kind, label=path.name)
+            if self.inputs.camera_filenames:
+                existing_paths: list[tuple[int, Path]] = []
+                for cam_id, filename in sorted(self.inputs.camera_filenames.items()):
+                    path = directory / filename
+                    entry_kind = probe_path(path)
+                    if entry_kind == "file":
+                        camera_ids.append(cam_id)
+                        existing_paths.append((cam_id, path))
+                    elif entry_kind in ("broken_symlink", "symlink_loop", "unreadable"):
+                        broken_cam_ids.add(cam_id)
+                        issue = self._issue_for_bad_path(path, entry_kind, label=filename)
                         if issue is not None:
                             file_issues.append(issue)
-                    continue
-
-                if entry_kind != "file":
-                    continue
-
-                if match is not None:
-                    camera_ids.append(int(match.group(1)))
-                    continue
-
-                if path.suffix.casefold() != ".mp4":
-                    continue
-
-                relative_path = self.display_path(path)
-                if path.name.casefold().startswith("cam"):
+                # Catch symlink aliases within the folder pointing to the same underlying file
+                for i, (cam_a, path_a) in enumerate(existing_paths):
+                    for cam_b, path_b in existing_paths[i + 1 :]:
+                        try:
+                            if os.path.samefile(path_a, path_b):
+                                display = self.display_path(path_b)
+                                file_issues.append(
+                                    WorkspaceIssue(
+                                        code="duplicate_camera_video",
+                                        message=(
+                                            f"Camera {cam_a} and camera {cam_b} point to the same "
+                                            f"video file ({display})."
+                                        ),
+                                        relative_path=display,
+                                    )
+                                )
+                        except OSError:
+                            pass
+            else:
+                try:
+                    entries = sorted(directory.iterdir(), key=lambda item: item.name.casefold())
+                except OSError as exc:
+                    code = "symlink_loop" if exc.errno == errno.ELOOP else "unreadable_path"
+                    display = self.display_path(directory)
                     file_issues.append(
                         WorkspaceIssue(
-                            code="malformed_camera_filename",
-                            message=f"{relative_path} looks like a camera video but must be named cam_N.mp4.",
-                            relative_path=relative_path,
+                            code=code,
+                            message=f"Cannot read video folder {display}: {exc.strerror or exc}.",
+                            relative_path=display,
                         )
                     )
-                else:
-                    file_issues.append(
-                        WorkspaceIssue(
-                            code="unexpected_mp4",
-                            message=f"{relative_path} is an unexpected MP4. Only cam_N.mp4 files belong here.",
-                            relative_path=relative_path,
+                    entries = []
+
+                for path in entries:
+                    entry_kind = probe_path(path)
+                    match = _CAMERA_VIDEO_PATTERN.fullmatch(path.name)
+
+                    if entry_kind in ("broken_symlink", "symlink_loop", "unreadable"):
+                        if match is not None or path.suffix.casefold() == ".mp4":
+                            if match is not None:
+                                broken_cam_ids.add(int(match.group(1)))
+                            issue = self._issue_for_bad_path(path, entry_kind, label=path.name)
+                            if issue is not None:
+                                file_issues.append(issue)
+                        continue
+
+                    if entry_kind != "file":
+                        continue
+
+                    if match is not None:
+                        camera_ids.append(int(match.group(1)))
+                        continue
+
+                    if path.suffix.casefold() != ".mp4":
+                        continue
+
+                    relative_path = self.display_path(path)
+                    if path.name.casefold().startswith("cam"):
+                        file_issues.append(
+                            WorkspaceIssue(
+                                code="malformed_camera_filename",
+                                message=f"{relative_path} looks like a camera video but must be named cam_N.mp4.",
+                                relative_path=relative_path,
+                            )
                         )
-                    )
+                    else:
+                        file_issues.append(
+                            WorkspaceIssue(
+                                code="unexpected_mp4",
+                                message=f"{relative_path} is an unexpected MP4. Only cam_N.mp4 files belong here.",
+                                relative_path=relative_path,
+                            )
+                        )
 
             if check_timestamps:
                 file_issues.extend(self._check_folder_timestamps(directory))
@@ -332,8 +380,8 @@ class WorkspaceGuide:
         missing_issues = tuple(
             WorkspaceIssue(
                 code="missing_camera_video",
-                message=f"Missing {self.display_path(directory / f'cam_{cam_id}.mp4')}.",
-                relative_path=self.display_path(directory / f"cam_{cam_id}.mp4"),
+                message=f"Missing {self.display_path(directory / self.expected_filename_for(cam_id))}.",
+                relative_path=self.display_path(directory / self.expected_filename_for(cam_id)),
             )
             for cam_id in missing_ids
             if cam_id not in broken_cam_ids
@@ -342,7 +390,7 @@ class WorkspaceGuide:
         unexpected_issues: list[WorkspaceIssue] = []
         if expected_ids:
             for cam_id in sorted(actual_ids - expected_ids):
-                relative_path = self.display_path(directory / f"cam_{cam_id}.mp4")
+                relative_path = self.display_path(directory / self.expected_filename_for(cam_id))
                 unexpected_issues.append(
                     WorkspaceIssue(
                         code="unexpected_mp4",
@@ -509,6 +557,11 @@ class WorkspaceGuide:
         return [p for p in entries if probe_path(p) == "dir"]
 
     def _local_dir_has_camera_videos(self, directory: Path) -> bool:
+        if self.inputs.camera_filenames:
+            for filename in self.inputs.camera_filenames.values():
+                if probe_path(directory / filename) in ("file", "broken_symlink"):
+                    return True
+            return False
         try:
             for entry in directory.iterdir():
                 if _CAMERA_VIDEO_PATTERN.fullmatch(entry.name) and probe_path(entry) in ("file", "broken_symlink"):
@@ -533,6 +586,22 @@ class WorkspaceGuide:
             relative_path=local_display,
         )
 
+    def _is_same_local_recording(self, configured: InputSource, local_dir: Path) -> bool:
+        """True when a configured recording targets the same local folder (e.g. custom timestamps or relink)."""
+        if configured.folder is not None:
+            try:
+                return os.path.samefile(configured.folder, local_dir)
+            except OSError:
+                return False
+        if configured.files is not None:
+            for file_path in configured.files.values():
+                try:
+                    if os.path.samefile(file_path.parent, local_dir):
+                        return True
+                except OSError:
+                    continue
+        return False
+
     def assess_recording(self, session_name: str, expected_cam_ids: Collection[int]) -> CameraVideoAssessment | None:
         """Assess one named recording session (configured or local)."""
         local_dirs = {p.name: p for p in self._local_recording_dirs()}
@@ -545,7 +614,14 @@ class WorkspaceGuide:
                 configured, self.recording_dir / session_name, expected_cam_ids, check_timestamps=True
             )
             matching_local = local_by_fold.get(session_name.casefold())
-            if matching_local is not None and self._local_dir_has_camera_videos(local_dirs[matching_local]):
+            if (
+                matching_local is not None
+                and self._local_dir_has_camera_videos(local_dirs[matching_local])
+                and not (
+                    matching_local == session_name
+                    and self._is_same_local_recording(configured, local_dirs[matching_local])
+                )
+            ):
                 collision = self._recording_collision_issue(session_name, matching_local)
                 return CameraVideoAssessment(
                     camera_ids=assessment.camera_ids,
@@ -687,15 +763,19 @@ class WorkspaceGuide:
     # -------------------------------------------------------------------------
 
     def expected_extrinsic_cam_ids(self) -> list[int]:
-        """Expected camera IDs from the extrinsic source (declared keys in files mode; discovered in folder mode)."""
+        """Expected camera IDs from the extrinsic source (declared keys or discovered in folder)."""
         source = self.inputs.extrinsic
         if source is not None:
             if not source.is_valid:
                 return []
             if source.files is not None:
                 return sorted(source.files.keys())
+            if self.inputs.camera_filenames:
+                return sorted(self.inputs.camera_filenames.keys())
             if source.folder is not None:
                 return self.get_cam_ids_in_dir(source.folder)
+        if self.inputs.camera_filenames:
+            return sorted(self.inputs.camera_filenames.keys())
         return self.get_cam_ids_in_dir(self.extrinsic_dir)
 
     def available_extrinsic_cam_ids(self) -> list[int]:
@@ -740,9 +820,9 @@ class WorkspaceGuide:
         )
 
     def missing_files_in_dir(self, directory: Path, expected_cam_ids: list[int]) -> str:
-        """Return comma-separated list of missing cam_N.mp4 files."""
+        """Return comma-separated list of missing camera video files."""
         if probe_path(directory) != "dir":
-            return ",".join([f"cam_{c}.mp4" for c in sorted(expected_cam_ids)])
+            return ",".join([self.expected_filename_for(c) for c in sorted(expected_cam_ids)])
 
         current_cam_ids = set(self.get_cam_ids_in_dir(directory))
         missing_cam_ids = sorted(set(expected_cam_ids) - current_cam_ids)
@@ -750,7 +830,7 @@ class WorkspaceGuide:
         if not missing_cam_ids:
             return "NONE"
 
-        return ",".join([f"cam_{cam_id}.mp4" for cam_id in missing_cam_ids])
+        return ",".join([self.expected_filename_for(cam_id) for cam_id in missing_cam_ids])
 
     def uncalibrated_cameras(self, camera_array: CameraArray) -> str:
         """Return comma-separated list of cameras lacking intrinsic calibration."""

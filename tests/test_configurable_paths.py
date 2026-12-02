@@ -337,3 +337,124 @@ class TestSymlinkHardeningAndPolling:
             assert any(issue.code == "resolution_mismatch" for issue in status.extrinsic_video_issues)
         finally:
             coordinator.cleanup()
+
+
+class TestCameraFilenamesConvention:
+    def test_camera_filenames_round_trip_and_resolution(self, tmp_path: Path):
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        ext_int = tmp_path / "rig" / "intrinsic"
+        ext_ext = tmp_path / "rig" / "extrinsic"
+        ext_rec = tmp_path / "rig" / "walk_01"
+        for d in (ext_int, ext_ext, ext_rec):
+            d.mkdir(parents=True)
+
+        for fname in ("front.mp4", "right_top.mp4"):
+            (ext_int / fname).touch()
+            (ext_ext / fname).touch()
+        (ext_rec / "front.mp4").touch()  # right_top.mp4 intentionally missing in recording
+
+        inputs = InputPaths(
+            camera_filenames={0: "front.mp4", 1: "right_top.mp4"},
+            intrinsic=InputSource(folder=ext_int),
+            extrinsic=InputSource(folder=ext_ext),
+            recordings={"walk_01": InputSource(folder=ext_rec)},
+        )
+        repo = ProjectSettingsRepository(ws / "project_settings.toml")
+        repo.set_input_paths(inputs, ws)
+        loaded = repo.get_input_paths(ws)
+
+        assert loaded.has_overrides
+        assert dict(loaded.camera_filenames) == {0: "front.mp4", 1: "right_top.mp4"}
+
+        guide = WorkspaceGuide(ws, inputs=loaded)
+        assert guide.expected_extrinsic_cam_ids() == [0, 1]
+        assert guide.all_extrinsic_mp4s_available()
+        assert guide.all_instrinsic_mp4s_available()
+
+        ext_vs = guide.extrinsic_video_set()
+        assert ext_vs.videos[0] == ext_ext / "front.mp4"
+        assert ext_vs.videos[1] == ext_ext / "right_top.mp4"
+
+        rec_assessment = guide.assess_recordings([0, 1])["walk_01"]
+        assert rec_assessment.camera_ids == (0,)
+        assert rec_assessment.missing_camera_ids == (1,)
+        assert any("right_top.mp4" in issue.message for issue in rec_assessment.issues)
+
+    def test_invalid_camera_filenames_become_nonfatal_issues(self, tmp_path: Path):
+        raw = {
+            "camera_filenames": {
+                "0": "sub/front.mp4",
+                "1": "right_top.mp4",
+                "2": "RIGHT_TOP.MP4",
+                "bad": "left.mp4",
+            }
+        }
+        parsed = parse_input_paths(raw, tmp_path)
+        assert len(parsed.camera_filenames_issues) == 3
+        assert dict(parsed.camera_filenames) == {1: "right_top.mp4"}
+
+    def test_custom_timestamps_on_local_recording_is_not_a_collision(self, tmp_path: Path):
+        ws = tmp_path / "ws"
+        local_rec = ws / "recordings" / "recording_001"
+        local_rec.mkdir(parents=True)
+        (local_rec / "cam_0.mp4").touch()
+        custom_ts = local_rec / "frame_timestamps.csv"
+        custom_ts.write_text("cam_id,frame_time\n0,0.0\n")
+
+        guide = WorkspaceGuide(
+            ws,
+            InputPaths(recordings={"recording_001": InputSource(folder=local_rec, timestamps=custom_ts)}),
+        )
+        assessment = guide.assess_recording("recording_001", [0])
+        assert assessment is not None
+        assert not any(issue.code == "recording_name_collision" for issue in assessment.issues)
+        assert assessment.is_ready
+        assert guide.recording_video_set("recording_001").timestamps == custom_ts
+
+    def test_extra_intrinsic_camera_never_mints_ghost_camera_and_stale_stub_pruned(
+        self, tmp_path: Path, qapp, monkeypatch
+    ):
+        ws = tmp_path / "ws"
+        ext_int = tmp_path / "five_cam_intrinsic"
+        ext_int.mkdir(parents=True)
+        for c in range(5):
+            (ext_int / f"cam_{c}.mp4").touch()
+
+        ws_ext = ws / "calibration" / "extrinsic"
+        ws_ext.mkdir(parents=True)
+        for c in range(4):
+            (ws_ext / f"cam_{c}.mp4").touch()
+
+        ProjectSettingsRepository(ws / "project_settings.toml").set_input_paths(
+            InputPaths(intrinsic=InputSource(folder=ext_int)),
+            ws,
+        )
+
+        # Seed camera_array.toml with 4 calibrated cameras plus a stale uncalibrated cam_4 stub
+        seeded = CameraArray(
+            {
+                **{
+                    c: CameraData(cam_id=c, size=(640, 480), matrix=np.eye(3), distortions=np.zeros(5))
+                    for c in range(4)
+                },
+                4: CameraData(cam_id=4, size=(640, 480)),  # stale uncalibrated stub
+            }
+        )
+
+        monkeypatch.setattr(
+            "caliscope.workspace_coordinator.read_video_properties",
+            lambda _path: {"size": (640, 480), "fps": 30.0, "frame_count": 10},
+        )
+
+        coordinator = WorkspaceCoordinator(ws)
+        try:
+            coordinator.camera_repository.save(seeded)
+            coordinator.load_camera_array()
+
+            assert sorted(coordinator.camera_array.cameras.keys()) == [0, 1, 2, 3]
+            status = coordinator.get_workflow_status()
+            assert status.extrinsic_videos_available is True
+            assert not any("cam_4" in issue.message for issue in status.extrinsic_video_issues)
+        finally:
+            coordinator.cleanup()

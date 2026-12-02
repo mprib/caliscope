@@ -209,6 +209,18 @@ def _ensure_default_dir(path: Path) -> None:
         logger.warning(f"Could not ensure default directory {path}: {exc}")
 
 
+def _has_persisted_calibration_state(cam: CameraData) -> bool:
+    """True if a camera carries calibration parameters or user settings worth preserving."""
+    return (
+        cam.matrix is not None
+        or cam.distortions is not None
+        or cam.rotation is not None
+        or cam.translation is not None
+        or cam.rotation_count != 0
+        or cam.ignore
+    )
+
+
 class WorkspaceCoordinator(QObject):
     """
     Application-level coordinator for a calibration workspace.
@@ -662,9 +674,8 @@ class WorkspaceCoordinator(QObject):
         if camera_array_changed:
             self.calibration_changed.emit()
 
-        intrinsic_ids = set(self.workspace_guide.intrinsic_video_set().videos.keys())
         extrinsic_ids = set(self.workspace_guide.extrinsic_video_set().videos.keys())
-        all_cam_ids = sorted(intrinsic_ids | extrinsic_ids | set(self.camera_array.cameras))
+        all_cam_ids = sorted(extrinsic_ids | set(self.camera_array.cameras))
         if not all_cam_ids:
             if self._camera_validation_issues:
                 self._camera_validation_issues = {}
@@ -695,10 +706,8 @@ class WorkspaceCoordinator(QObject):
                 self.camera_array.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
                 added = True
         if added:
-            self.camera_repository.save(self.camera_array)
             self.calibration_changed.emit()
         if added or issues_changed:
-            self.status_changed.emit()
             self.status_changed.emit()
 
     def update_intrinsic_target_type(self, target_type: IntrinsicTargetType) -> None:
@@ -782,24 +791,34 @@ class WorkspaceCoordinator(QObject):
             return CharucoTracker(charuco)
 
     def load_camera_array(self):
-        """Load camera array from persistence, discover new cameras, and validate resolutions.
+        """Load camera array from persistence, discover new extrinsic cameras, and validate resolutions.
 
-        Resolution mismatches and unreadable videos are recorded as non-fatal
-        WorkspaceIssues rather than aborting workspace load.
+        Follows Command-Query Separation: loading never writes uncalibrated camera
+        stubs back to camera_array.toml, and extra intrinsic videos never expand
+        the project's camera set. Resolution mismatches and unreadable videos are
+        recorded as non-fatal WorkspaceIssues rather than aborting workspace load.
         """
         self.camera_array = self.camera_repository.load()
 
-        intrinsic_ids = set(self.workspace_guide.intrinsic_video_set().videos.keys())
         extrinsic_ids = set(self.workspace_guide.extrinsic_video_set().videos.keys())
-        all_cam_ids = intrinsic_ids | extrinsic_ids | set(self.camera_array.cameras)
+
+        # Drop stale uncalibrated stubs left over from earlier discovery that are
+        # no longer present in the extrinsic source.
+        stale_uncalibrated = [
+            cam_id
+            for cam_id, cam in self.camera_array.cameras.items()
+            if cam_id not in extrinsic_ids and not _has_persisted_calibration_state(cam)
+        ]
+        for cam_id in stale_uncalibrated:
+            del self.camera_array.cameras[cam_id]
+
+        all_cam_ids = sorted(extrinsic_ids | set(self.camera_array.cameras))
 
         discovered_sizes, issues_by_cam = self._probe_camera_resolutions(all_cam_ids, self.camera_array.cameras)
         self._camera_validation_issues = issues_by_cam
 
-        if discovered_sizes:
-            for cam_id, size in discovered_sizes.items():
-                self.camera_array.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
-            self.camera_repository.save(self.camera_array)
+        for cam_id, size in discovered_sizes.items():
+            self.camera_array.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
 
         # Load any persisted intrinsic reports for overlay restoration
         self._intrinsic_reports = self.intrinsic_report_repository.load_all()

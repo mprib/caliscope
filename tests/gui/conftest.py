@@ -34,7 +34,15 @@ class FakeTaskManager(QObject):
         self.submitted: list[tuple[TaskHandle, Any]] = []
         self.started: list[str] = []
 
-    def submit(self, worker, name: str, task_id: str | None = None, auto_start: bool = False) -> TaskHandle:
+    def submit(
+        self,
+        worker,
+        name: str,
+        task_id: str | None = None,
+        auto_start: bool = False,
+        blocking: bool = True,
+    ) -> TaskHandle:
+        _ = blocking
         handle = TaskHandle(task_id or str(uuid.uuid4()), name, CancellationToken(), parent=self)
         self.submitted.append((handle, worker))
         if auto_start:

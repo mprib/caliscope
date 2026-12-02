@@ -178,8 +178,8 @@ xvfb-run uv run python scripts/widget_visualization/wv_project_tab_cosmetic.py
 ```python
 from utils import capture_widget, process_events_for, clear_output_dir
 
-clear_output_dir()                        # Remove old screenshots
-process_events_for(500)                   # Let Qt render (ms)
+clear_output_dir()  # Remove old screenshots
+process_events_for(500)  # Let Qt render (ms)
 capture_widget(widget, "01_initial.png")  # Save screenshot
 ```
 
@@ -203,6 +203,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from PySide6.QtWidgets import QApplication
 from utils import capture_widget, clear_output_dir, process_events_for
 
+
 def main():
     clear_output_dir()
     app = QApplication(sys.argv)
@@ -218,6 +219,7 @@ def main():
         capture_widget(widget.window(), f"01_{label}.png")
 
     print("Screenshots: scripts/widget_visualization/output/")
+
 
 if __name__ == "__main__":
     main()
@@ -410,10 +412,10 @@ parent_layout.addStretch(1)
 For horizontal centering of button groups:
 ```python
 row = QHBoxLayout()
-row.addStretch()           # Push to center
+row.addStretch()  # Push to center
 row.addWidget(button)
 row.addWidget(checkbox)
-row.addStretch()           # Balance
+row.addStretch()  # Balance
 ```
 
 ### Internal Stretch Pattern

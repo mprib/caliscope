@@ -69,6 +69,7 @@ Or from Python:
 
 ```python
 from caliscope import MODELS_DIR
+
 print(MODELS_DIR)
 ```
 

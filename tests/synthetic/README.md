@@ -75,11 +75,7 @@ from caliscope.synthetic import (
     Trajectory,
 )
 
-camera_array = (
-    CameraSynthesizer()
-    .add_ring(n=6, radius=2.5, height=0.6)
-    .build()
-)
+camera_array = CameraSynthesizer().add_ring(n=6, radius=2.5, height=0.6).build()
 
 calibration_object = CalibrationObject.planar_grid(rows=7, cols=9, spacing=0.04)
 trajectory = Trajectory.orbital(n_frames=30, radius=0.3, arc_extent_deg=360.0)

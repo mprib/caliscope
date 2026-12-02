@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 _CAMERA_VIDEO_PATTERN = re.compile(r"^cam_(0|[1-9][0-9]*)\.mp4$")
 _CAMERA_DIRECTORY_PATTERN = re.compile(r"^cam_(0|[1-9][0-9]*)$")
+_WINERROR_CANT_RESOLVE_FILENAME = 1921  # Windows symlink loop / max reparse depth
 
 _PathKind = Literal["file", "dir", "missing", "broken_symlink", "symlink_loop", "unreadable", "other"]
 
@@ -30,7 +31,7 @@ def probe_path(path: Path) -> _PathKind:
     try:
         st = path.stat()
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        if exc.errno == errno.ELOOP or getattr(exc, "winerror", None) == _WINERROR_CANT_RESOLVE_FILENAME:
             return "symlink_loop"
         if exc.errno in (errno.ENOENT, errno.ENOTDIR):
             try:

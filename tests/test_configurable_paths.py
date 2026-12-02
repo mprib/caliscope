@@ -83,9 +83,10 @@ class TestInputPathsCodec:
         repo = ProjectSettingsRepository(settings_path)
         repo.set_refine_intrinsics(False)
 
+        hand_edited_folder = (tmp_path.parent / "hand_edited_ext").absolute()
         # Simulate user hand-editing [inputs.extrinsic] on disk while app is running
         with open(settings_path, "a", encoding="utf-8") as f:
-            f.write('\n[inputs.extrinsic]\nfolder = "/data/ext"\n')
+            f.write(f'\n[inputs.extrinsic]\nfolder = "{hand_edited_folder.as_posix()}"\n')
 
         # Unrelated setter must not clobber the hand-edited [inputs] section
         repo.set_refine_intrinsics(True)
@@ -93,7 +94,7 @@ class TestInputPathsCodec:
         assert reloaded.get_refine_intrinsics() is True
         inputs = reloaded.get_input_paths(tmp_path)
         assert inputs.extrinsic is not None
-        assert inputs.extrinsic.folder == Path("/data/ext")
+        assert inputs.extrinsic.folder == hand_edited_folder
 
     def test_reset_to_default_strips_empty_inputs_table(self, tmp_path: Path):
         settings_path = tmp_path / "project_settings.toml"
@@ -271,6 +272,19 @@ class TestSymlinkHardeningAndPolling:
         assessment = guide.assess_extrinsic_videos([0])
         assert any(issue.code == "symlink_loop" for issue in assessment.issues)
         assert not assessment.is_ready
+
+    def test_probe_path_recognizes_windows_symlink_loop_winerror(self, tmp_path: Path, monkeypatch):
+        import errno as errno_mod
+        from caliscope.workspace_guide import probe_path
+
+        win_loop_err = OSError(errno_mod.EINVAL, "The name of the file cannot be resolved by the system")
+        setattr(win_loop_err, "winerror", 1921)
+
+        def fake_stat(self: Path, *, follow_symlinks: bool = True):
+            raise win_loop_err
+
+        monkeypatch.setattr(Path, "stat", fake_stat)
+        assert probe_path(tmp_path / "loop.mp4") == "symlink_loop"
 
     def test_recording_name_collision_blocks_both_exact_and_case_differing(self, tmp_path: Path):
         ws = tmp_path / "ws"

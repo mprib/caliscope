@@ -162,6 +162,7 @@ class CamerasTabWidget(QWidget):
         self.camera_list.camera_selected.connect(self._on_camera_selected)
         self.coordinator.status_changed.connect(self._refresh_from_workspace)
         self.coordinator.intrinsic_target_changed.connect(self._on_intrinsic_target_changed)
+        self.coordinator.camera_rotation_changed.connect(self._on_camera_rotation_changed)
         self._frame_skip_spin.valueChanged.connect(self._on_frame_skip_changed)
 
     def _refresh_from_workspace(self) -> None:
@@ -187,6 +188,24 @@ class CamerasTabWidget(QWidget):
             presenter.update_tracker(new_tracker)
         logger.info(f"Updated tracker in {len(self._presenters)} pooled presenters")
         self._update_pattern_preview()
+
+    def _on_camera_rotation_changed(self, cam_id: int, _rotation_count: int) -> None:
+        """Evict cached presenter/widget for cam_id so streamer and preview pick up the new rotation."""
+        if cam_id not in self._presenters and cam_id not in self._widgets:
+            return
+        was_selected = self._current_cam_id == cam_id
+        presenter = self._presenters.pop(cam_id, None)
+        if presenter is not None:
+            presenter.cleanup()
+        widget = self._widgets.pop(cam_id, None)
+        if widget is not None:
+            self._content_layout.removeWidget(widget)
+            widget.hide()
+            widget.close()
+            widget.deleteLater()
+        if was_selected:
+            self._current_cam_id = None
+            self._on_camera_selected(cam_id)
 
     def _on_frame_skip_changed(self, value: int) -> None:
         """Propagate frame skip change to coordinator and all active presenters."""
@@ -298,6 +317,10 @@ class CamerasTabWidget(QWidget):
             pass
         try:
             self.coordinator.intrinsic_target_changed.disconnect(self._on_intrinsic_target_changed)
+        except (RuntimeError, TypeError):
+            pass
+        try:
+            self.coordinator.camera_rotation_changed.disconnect(self._on_camera_rotation_changed)
         except (RuntimeError, TypeError):
             pass
 

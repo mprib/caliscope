@@ -476,7 +476,7 @@ class MainWindow(QMainWindow):
             self._on_load_failed(type(e).__name__, str(e), gen=gen)
             return None
 
-        handle.completed.connect(lambda _result, gen=gen: self.build_central_tabs(gen))
+        self.coordinator.workspace_loaded.connect(lambda gen=gen: self.build_central_tabs(gen))
         handle.failed.connect(lambda exc_type, message, gen=gen: self._on_load_failed(exc_type, message, gen=gen))
         self.coordinator.start_load(handle)
         return handle

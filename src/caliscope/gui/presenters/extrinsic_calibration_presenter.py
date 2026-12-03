@@ -202,6 +202,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         project_settings: ProjectSettingsRepository | None = None,
         extrinsic_target_type: ExtrinsicTargetType | None = None,
         video_paths_provider: Callable[[], dict[int, Path]] | None = None,
+        camera_array_provider: Callable[[], CameraArray] | None = None,
         parent: QObject | None = None,
     ) -> None:
         """Initialize the presenter.
@@ -223,6 +224,7 @@ class ExtrinsicCalibrationPresenter(QObject):
 
         self._task_manager = task_manager
         self._camera_array = camera_array
+        self._camera_array_provider = camera_array_provider
         self._image_points_path = image_points_path
         self._constraint_factory = constraint_factory
         self._project_settings = project_settings
@@ -309,10 +311,16 @@ class ExtrinsicCalibrationPresenter(QObject):
         """
         return self._initial_image_points is not None
 
+    def _current_camera_array(self) -> CameraArray:
+        """Return the latest workspace CameraArray when a provider is injected."""
+        if self._camera_array_provider is not None:
+            return self._camera_array_provider()
+        return self._camera_array
+
     @property
     def intrinsics_available(self) -> bool:
         """Whether all active cameras have intrinsic calibration."""
-        return all(cam.matrix is not None for cam in self._camera_array.cameras.values())
+        return all(cam.matrix is not None for cam in self._current_camera_array().cameras.values())
 
     @property
     def refine_intrinsics(self) -> bool:
@@ -365,7 +373,7 @@ class ExtrinsicCalibrationPresenter(QObject):
 
         # Capture for closure - deepcopy camera_array since bootstrap mutates it
         image_points_path = self._image_points_path
-        camera_array = deepcopy(self._camera_array)
+        camera_array = deepcopy(self._current_camera_array())
 
         self._refine_intrinsics = self.refine_intrinsics
 

@@ -52,6 +52,7 @@ class ReconstructionTab(QWidget):
         self._coordinator.recording_sessions_changed.connect(self._on_recording_sessions_changed)
         self._coordinator.recording_session_changed.connect(self._on_recording_session_changed)
         self._coordinator.calibration_changed.connect(self._on_calibration_changed)
+        self._coordinator.camera_rotation_changed.connect(self._on_camera_rotation_changed)
 
     def _on_recording_sessions_changed(self) -> None:
         """Reconcile recording sessions after the session list or recordings root changes."""
@@ -64,6 +65,10 @@ class ReconstructionTab(QWidget):
     def _on_calibration_changed(self) -> None:
         """Rebuild visualization against the recalibrated camera array."""
         self._presenter.refresh_camera_array(self._coordinator.camera_array)
+
+    def _on_camera_rotation_changed(self, cam_id: int, rotation_count: int) -> None:
+        """Update detection rotation without triggering a 3D scene rebuild."""
+        self._presenter.update_camera_rotation(cam_id, rotation_count)
 
     def cleanup(self) -> None:
         """Clean up resources - call before destruction."""
@@ -80,6 +85,10 @@ class ReconstructionTab(QWidget):
             pass
         try:
             self._coordinator.calibration_changed.disconnect(self._on_calibration_changed)
+        except (RuntimeError, TypeError):
+            pass
+        try:
+            self._coordinator.camera_rotation_changed.disconnect(self._on_camera_rotation_changed)
         except (RuntimeError, TypeError):
             pass
         self._widget.cleanup()

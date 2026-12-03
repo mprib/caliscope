@@ -1,3 +1,4 @@
+import copy
 import errno
 import logging
 import queue
@@ -209,6 +210,55 @@ def _ensure_default_dir(path: Path) -> None:
         logger.warning(f"Could not ensure default directory {path}: {exc}")
 
 
+_WORKSPACE_OWNED_FIELDS: tuple[str, ...] = ("rotation_count",)
+
+
+@dataclass(frozen=True)
+class _WorkspaceLoadResult:
+    """Off-thread workspace load output applied on the GUI thread."""
+
+    baseline_snapshot: _WorkspaceSnapshot
+    camera_array: CameraArray
+    capture_volume: CaptureVolume | None
+    camera_validation_issues: dict[int, tuple[WorkspaceIssue, ...]]
+    intrinsic_reports: dict[int, IntrinsicCalibrationReport]
+
+
+def _copy_camera_preserving_workspace_fields(
+    calibrated_cam: CameraData,
+    workspace_cam: CameraData | None,
+) -> CameraData:
+    """Deep-copy a calibrated CameraData, retaining workspace-owned fields when present."""
+    merged = copy.deepcopy(calibrated_cam)
+    if workspace_cam is not None:
+        for field_name in _WORKSPACE_OWNED_FIELDS:
+            setattr(merged, field_name, getattr(workspace_cam, field_name))
+    return merged
+
+
+def _merge_calibrated_camera_array(
+    workspace_cameras: dict[int, CameraData],
+    calibrated_cameras: dict[int, CameraData],
+    *,
+    override_source: dict[int, CameraData] | None = None,
+) -> CameraArray:
+    """Combine calibrated geometry with workspace-owned fields under one membership rule.
+
+    Includes every camera in calibrated_cameras (retaining _WORKSPACE_OWNED_FIELDS
+    from override_source, which defaults to workspace_cameras) plus any workspace-only
+    camera that is unposed (rotation is None or translation is None).
+    """
+    overrides = workspace_cameras if override_source is None else override_source
+    merged: dict[int, CameraData] = {
+        cam_id: _copy_camera_preserving_workspace_fields(calibrated_cam, overrides.get(cam_id))
+        for cam_id, calibrated_cam in calibrated_cameras.items()
+    }
+    for cam_id, ws_cam in workspace_cameras.items():
+        if cam_id not in merged and (ws_cam.rotation is None or ws_cam.translation is None):
+            merged[cam_id] = copy.deepcopy(ws_cam)
+    return CameraArray(merged)
+
+
 def _has_persisted_calibration_state(cam: CameraData) -> bool:
     """True if a camera carries calibration parameters or user settings worth preserving."""
     return (
@@ -241,6 +291,8 @@ class WorkspaceCoordinator(QObject):
     recording_sessions_changed = Signal()  # Recording root or session list changed
     recording_session_changed = Signal(str)  # Specific recording session changed
     calibration_changed = Signal()  # Camera array changed, use for reconstruction refresh
+    camera_rotation_changed = Signal(int, int)  # (cam_id, rotation_count)
+    workspace_loaded = Signal()  # Emitted on GUI thread after load_workspace state is applied
 
     def __init__(self, workspace_dir: Path):
         super().__init__()
@@ -269,6 +321,9 @@ class WorkspaceCoordinator(QObject):
         # Generated outputs live under <workspace>/outputs/extrinsic/.
         self.capture_volume_repository = CaptureVolumeRepository(self.workspace_guide.capture_volume_dir)
         self._capture_volume: CaptureVolume | None = None
+        self._shutting_down: bool = False
+        self._capture_volume_save_handle: TaskHandle | None = None
+        self._capture_volume_save_pending: bool = False
 
         # Initialize project files if they don't exist
         self._initialize_project_files()
@@ -454,60 +509,85 @@ class WorkspaceCoordinator(QObject):
     def load_workspace(self) -> TaskHandle:
         """Asynchronously load workspace state on startup.
 
+        File I/O and video probing run on a background worker, returning a
+        ``_WorkspaceLoadResult`` that is applied on the GUI thread before
+        emitting ``workspace_loaded``.
+
         Returns:
             TaskHandle for connecting completion callbacks.
         """
-        baseline_holder: list[_WorkspaceSnapshot | None] = [None]
 
-        def worker(token, _handle):
+        def worker(token, _handle) -> _WorkspaceLoadResult | None:
             if token.is_cancelled:
-                return
+                return None
 
             # Capture baseline snapshot BEFORE camera discovery so files added
             # mid-load are never silently missed by the first poll diff.
-            baseline_holder[0] = _scan_workspace_snapshot(self.workspace, self.workspace_guide.inputs)
+            baseline_snapshot = _scan_workspace_snapshot(self.workspace, self.workspace_guide.inputs)
 
             if token.is_cancelled:
-                return
+                return None
 
-            # Always load persisted camera_array.toml and discover any available cameras
+            # Load persisted camera_array.toml and discover any available cameras off-thread.
             logger.info("Loading camera array")
-            self.load_camera_array()
+            camera_array, persisted_cameras, issues_by_cam, intrinsic_reports = self._load_camera_array_state()
 
             if token.is_cancelled:
-                return
+                return None
 
-            # Overlay bundle-authoritative camera state if a bundle exists
+            # Overlay bundle-authoritative camera geometry while retaining persisted
+            # workspace-owned fields (e.g. rotation_count).
+            bundle: CaptureVolume | None = None
             if self.capture_volume_repository.camera_array_path.exists():
-                bundle = self.capture_volume
-                if bundle is not None:
-                    for cam_id, bundle_cam in bundle.camera_array.cameras.items():
-                        if cam_id in self.camera_array.cameras:
-                            self.camera_array.cameras[cam_id] = bundle_cam
-                    logger.info("Overlaid bundle-authoritative camera state")
+                try:
+                    bundle = self.capture_volume_repository.load()
+                    logger.info("Loaded CaptureVolume from repository")
+                except PersistenceError as e:
+                    logger.warning(f"Bundle repository exists but load failed: {e}")
+
+            if bundle is not None:
+                camera_array = _merge_calibrated_camera_array(
+                    camera_array.cameras,
+                    bundle.camera_array.cameras,
+                    override_source=persisted_cameras,
+                )
+                logger.info("Overlaid bundle-authoritative camera state")
 
             if token.is_cancelled:
-                return
+                return None
 
             if self.capture_volume_tab_enabled:
                 logger.info("Extrinsic calibration available (loaded via capture_volume property)")
             else:
                 logger.info("Skipping capture volume load (not calibrated)")
 
+            return _WorkspaceLoadResult(
+                baseline_snapshot=baseline_snapshot,
+                camera_array=camera_array,
+                capture_volume=bundle,
+                camera_validation_issues=issues_by_cam,
+                intrinsic_reports=intrinsic_reports,
+            )
+
         handle = self.task_manager.submit(worker, name="load_workspace", auto_start=False)
-
-        def _on_workspace_loaded(_: object) -> None:
-            if self._workspace_snapshot is None and baseline_holder[0] is not None:
-                self._workspace_snapshot = baseline_holder[0]
-            if not self._poll_timer.isActive():
-                self._poll_timer.start()
-            # This runs after the worker has overlaid bundle-authoritative
-            # cameras, so observers receive one complete calibration snapshot.
-            self.calibration_changed.emit()
-            self.status_changed.emit()
-
-        handle.completed.connect(_on_workspace_loaded)
+        handle.completed.connect(self._on_workspace_loaded, Qt.ConnectionType.QueuedConnection)
         return handle
+
+    def _on_workspace_loaded(self, result: object) -> None:
+        """Apply loaded workspace state on the GUI thread and notify observers."""
+        if self._shutting_down or not isinstance(result, _WorkspaceLoadResult):
+            return
+        if self._workspace_snapshot is None:
+            self._workspace_snapshot = result.baseline_snapshot
+        self.camera_array = result.camera_array
+        self._capture_volume = result.capture_volume
+        self._camera_validation_issues = result.camera_validation_issues
+        self._intrinsic_reports = result.intrinsic_reports
+        if not self._poll_timer.isActive():
+            self._poll_timer.start()
+        self.calibration_changed.emit()
+        self.status_changed.emit()
+        self.workspace_loaded.emit()
 
     def start_load(self, handle: TaskHandle) -> None:
         self.task_manager.start_task(handle.task_id)
@@ -696,6 +776,8 @@ class WorkspaceCoordinator(QObject):
         result: tuple[dict[int, tuple[int, int]], dict[int, tuple[WorkspaceIssue, ...]]],
     ) -> None:
         """Apply discovered camera sizes and updated validation issues on the GUI thread."""
+        if self._shutting_down:
+            return
         sizes, issues_by_cam = result
         issues_changed = issues_by_cam != self._camera_validation_issues
         self._camera_validation_issues = issues_by_cam
@@ -790,6 +872,51 @@ class WorkspaceCoordinator(QObject):
             charuco = self.targets_repository.load_extrinsic_charuco()
             return CharucoTracker(charuco)
 
+    def _load_camera_array_state(
+        self,
+    ) -> tuple[
+        CameraArray,
+        dict[int, CameraData],
+        dict[int, tuple[WorkspaceIssue, ...]],
+        dict[int, IntrinsicCalibrationReport],
+    ]:
+        """Load persisted cameras, probe resolutions, and load intrinsic reports without mutating self.
+
+        Returns:
+            (camera_array, persisted_cameras, issues_by_cam, intrinsic_reports)
+            where persisted_cameras holds only the retained records loaded from
+            camera_array.toml before discovery stubs are inserted.
+        """
+        loaded = self.camera_repository.load()
+
+        extrinsic_ids = set(self.workspace_guide.extrinsic_video_set().videos.keys())
+
+        # Drop stale uncalibrated stubs left over from earlier discovery that are
+        # no longer present in the extrinsic source.
+        stale_uncalibrated = [
+            cam_id
+            for cam_id, cam in loaded.cameras.items()
+            if cam_id not in extrinsic_ids and not _has_persisted_calibration_state(cam)
+        ]
+        for cam_id in stale_uncalibrated:
+            del loaded.cameras[cam_id]
+
+        # Snapshot retained persisted records BEFORE inserting discovery stubs so
+        # a freshly discovered rotation_count=0 stub never masks a snapshot fallback.
+        persisted_cameras = dict(loaded.cameras)
+
+        all_cam_ids = sorted(extrinsic_ids | set(loaded.cameras))
+        discovered_sizes, issues_by_cam = self._probe_camera_resolutions(all_cam_ids, loaded.cameras)
+
+        for cam_id, size in discovered_sizes.items():
+            loaded.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
+
+        intrinsic_reports = self.intrinsic_report_repository.load_all()
+        if intrinsic_reports:
+            logger.info(f"Loaded intrinsic reports for cam_ids: {list(intrinsic_reports.keys())}")
+
+        return loaded, persisted_cameras, issues_by_cam, intrinsic_reports
+
     def load_camera_array(self):
         """Load camera array from persistence, discover new extrinsic cameras, and validate resolutions.
 
@@ -798,32 +925,10 @@ class WorkspaceCoordinator(QObject):
         the project's camera set. Resolution mismatches and unreadable videos are
         recorded as non-fatal WorkspaceIssues rather than aborting workspace load.
         """
-        self.camera_array = self.camera_repository.load()
-
-        extrinsic_ids = set(self.workspace_guide.extrinsic_video_set().videos.keys())
-
-        # Drop stale uncalibrated stubs left over from earlier discovery that are
-        # no longer present in the extrinsic source.
-        stale_uncalibrated = [
-            cam_id
-            for cam_id, cam in self.camera_array.cameras.items()
-            if cam_id not in extrinsic_ids and not _has_persisted_calibration_state(cam)
-        ]
-        for cam_id in stale_uncalibrated:
-            del self.camera_array.cameras[cam_id]
-
-        all_cam_ids = sorted(extrinsic_ids | set(self.camera_array.cameras))
-
-        discovered_sizes, issues_by_cam = self._probe_camera_resolutions(all_cam_ids, self.camera_array.cameras)
+        camera_array, _persisted, issues_by_cam, intrinsic_reports = self._load_camera_array_state()
+        self.camera_array = camera_array
         self._camera_validation_issues = issues_by_cam
-
-        for cam_id, size in discovered_sizes.items():
-            self.camera_array.cameras[cam_id] = CameraData(cam_id=cam_id, size=size)
-
-        # Load any persisted intrinsic reports for overlay restoration
-        self._intrinsic_reports = self.intrinsic_report_repository.load_all()
-        if self._intrinsic_reports:
-            logger.info(f"Loaded intrinsic reports for cam_ids: {list(self._intrinsic_reports.keys())}")
+        self._intrinsic_reports = intrinsic_reports
 
     def _read_camera_size(self, cam_id: int) -> tuple[int, int] | None:
         """Read a camera's resolution from its video header.
@@ -1001,6 +1106,7 @@ class WorkspaceCoordinator(QObject):
             project_settings=self.settings_repository,
             extrinsic_target_type=extrinsic_target_type,
             video_paths_provider=lambda: dict(self.workspace_guide.extrinsic_video_set().videos),
+            camera_array_provider=lambda: self.camera_array,
         )
 
         # Wire signal directly - no passthrough needed
@@ -1044,10 +1150,15 @@ class WorkspaceCoordinator(QObject):
         if camera.rotation_count == rotation_count:
             return
 
+        previous_rotation = camera.rotation_count
         camera.rotation_count = rotation_count
-        self.camera_repository.save(self.camera_array)
+        try:
+            self.camera_repository.save(self.camera_array)
+        except Exception:
+            camera.rotation_count = previous_rotation
+            raise
         logger.debug(f"Persisted camera rotation: cam_id {cam_id} -> {rotation_count * 90}°")
-        self.calibration_changed.emit()
+        self.camera_rotation_changed.emit(cam_id, rotation_count)
 
     def persist_intrinsic_calibration(
         self,
@@ -1067,8 +1178,9 @@ class WorkspaceCoordinator(QObject):
         """
         cam_id = output.camera.cam_id
 
-        # Update camera in array and save
-        self.camera_array.cameras[cam_id] = output.camera
+        # Update camera in array while preserving workspace-owned fields (e.g. rotation_count)
+        existing_cam = self.camera_array.cameras.get(cam_id)
+        self.camera_array.cameras[cam_id] = _copy_camera_preserving_workspace_fields(output.camera, existing_cam)
         self.camera_repository.save(self.camera_array)
 
         # Cache report for overlay restoration and save to disk
@@ -1110,53 +1222,97 @@ class WorkspaceCoordinator(QObject):
 
         return None
 
+    def _persist_capture_volume_files(self, capture_volume: CaptureVolume) -> None:
+        """Persist CaptureVolume snapshot files and aniposelib export to disk."""
+        aniposelib_path = self.workspace / "camera_array_aniposelib.toml"
+        try:
+            self.capture_volume_repository.save(capture_volume)
+            logger.info("CaptureVolume persisted to disk")
+        except PersistenceError as e:
+            logger.error(f"Failed to persist CaptureVolume: {e}")
+
+        try:
+            capture_volume.camera_array.to_aniposelib_toml(aniposelib_path)
+            logger.info("Aniposelib-compatible camera array exported")
+        except (OSError, ValueError) as e:
+            logger.error(f"Failed to export aniposelib camera array: {e}")
+
+    def _start_capture_volume_save(self, capture_volume: CaptureVolume) -> None:
+        """Submit a single background save task for the given CaptureVolume."""
+        capture_volume_to_save = capture_volume
+
+        def worker(_token, _handle):
+            self._persist_capture_volume_files(capture_volume_to_save)
+
+        handle = self.task_manager.submit(worker, name="save_capture_volume", auto_start=False)
+        self._capture_volume_save_handle = handle
+        handle.completed.connect(self._on_capture_volume_save_finished, Qt.ConnectionType.QueuedConnection)
+        handle.failed.connect(self._on_capture_volume_save_finished, Qt.ConnectionType.QueuedConnection)
+        handle.cancelled.connect(self._on_capture_volume_save_finished, Qt.ConnectionType.QueuedConnection)
+        self.task_manager.start_task(handle.task_id)
+
+    def _on_capture_volume_save_finished(self, *_args: object) -> None:
+        """Drain any pending capture-volume save or notify observers on the GUI thread."""
+        self._capture_volume_save_handle = None
+        if self._shutting_down:
+            return
+        if self._capture_volume_save_pending and self._capture_volume is not None:
+            self._capture_volume_save_pending = False
+            self._start_capture_volume_save(self._capture_volume)
+            return
+        self.status_changed.emit()
+
     def update_capture_volume(self, capture_volume: CaptureVolume) -> None:
-        """Update the in-memory capture volume and persist in background.
+        """Update the in-memory capture volume, save workspace cameras, and persist bundle.
 
-        Emits calibration_changed immediately (for UI refresh using in-memory state).
-        Emits status_changed after save completes (for filesystem-based status checks).
-
-        Also updates the main camera_array so that on restart, the calibrated
-        extrinsics are available (enables tab and correct state detection).
+        Workspace camera_array.toml is saved synchronously on the GUI thread to
+        keep a single writer thread and preserve workspace-owned detection
+        rotation. Heavy CaptureVolume snapshot persistence and aniposelib export
+        run serialized (single-flight, latest-wins) in the background.
 
         Args:
             capture_volume: The new CaptureVolume to store
         """
         self._capture_volume = capture_volume
-        self.camera_array = capture_volume.camera_array  # Keep main camera_array in sync
+        merged_camera_array = _merge_calibrated_camera_array(
+            self.camera_array.cameras,
+            capture_volume.camera_array.cameras,
+        )
+        self.camera_array = merged_camera_array
+
+        if not self._shutting_down:
+            if self._capture_volume_save_handle is not None:
+                self._capture_volume_save_pending = True
+            else:
+                self._start_capture_volume_save(capture_volume)
+
+        try:
+            self.camera_repository.save(merged_camera_array)
+            logger.info("Camera array with extrinsics persisted")
+        except ValueError as e:
+            logger.error(f"Failed to persist workspace camera array: {e}")
+
         self.calibration_changed.emit()
-
-        # Capture for closure (background worker)
-        capture_volume_to_save = capture_volume
-        camera_repo = self.camera_repository
-        aniposelib_path = self.workspace / "camera_array_aniposelib.toml"
-
-        def worker(_token, _handle):
-            try:
-                self.capture_volume_repository.save(capture_volume_to_save)
-                logger.info("CaptureVolume persisted to disk")
-                # Also save camera_array to main repo for restart detection
-                camera_repo.save(capture_volume_to_save.camera_array)
-                logger.info("Camera array with extrinsics persisted")
-                # Export aniposelib-compatible format to workspace root for downstream tools
-                capture_volume_to_save.camera_array.to_aniposelib_toml(aniposelib_path)
-                logger.info("Aniposelib-compatible camera array exported")
-            except PersistenceError as e:
-                # Log prominently - user's changes may be lost on restart
-                logger.error(f"Failed to persist CaptureVolume: {e}")
-
-        handle = self.task_manager.submit(worker, name="save_capture_volume", auto_start=False)
-        handle.completed.connect(lambda _: self.status_changed.emit())  # Post-save
-        self.task_manager.start_task(handle.task_id)
 
     def cleanup(self) -> None:
         """Shutdown all background operations.
 
-        Should be called when the application is closing to ensure threads
-        are properly terminated. The TaskManager handles its own thread
-        pool shutdown with configurable timeout.
+        Waits for any active capture-volume save thread to finish without the
+        generic 5 s cap, then flushes any coalesced pending save synchronously
+        so no accepted calibration update is dropped on close.
         """
         logger.info("WorkspaceCoordinator cleanup initiated")
+        self._shutting_down = True
         self._poll_timer.stop()
+
+        if self._capture_volume_save_handle is not None:
+            self.task_manager.wait_for_task(self._capture_volume_save_handle.task_id)
+            self._capture_volume_save_handle = None
+
         self.task_manager.shutdown(timeout_ms=5000)
+
+        if self._capture_volume_save_pending and self._capture_volume is not None:
+            self._capture_volume_save_pending = False
+            self._persist_capture_volume_files(self._capture_volume)
+
         logger.info("WorkspaceCoordinator cleanup complete")

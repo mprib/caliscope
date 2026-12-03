@@ -25,9 +25,9 @@ from caliscope import MODELS_DIR
 from caliscope.api import (
     CameraArray,
     associate_tracks,
-    estimate_keypoints,
     extract_reidentification_embeddings,
-    track_objects,
+    sample_keyframe_boxes,
+    track_objects_and_keypoints,
 )
 from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.trackers.model_card import ModelCard, ReidentificationCard
@@ -53,31 +53,40 @@ for card in (pose_card, pose_card.detector, encoder_card):
 tracker = OnnxTracker(pose_card)
 encoder = ReidentificationEncoder(encoder_card)
 
-# 1. Track every box in every camera.
+# 1. Track every box and estimate its keypoints in one pass over the videos.
 timestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
-boxes = track_objects(VIDEOS, tracker.detector, timestamps=timestamps, frame_step=1)
+boxes, points = track_objects_and_keypoints(
+    VIDEOS,
+    tracker.detector,
+    tracker,
+    timestamps=timestamps,
+    frame_step=1,
+    min_confidence=pose_card.confidence_threshold,
+)
 
-# 2. Get keypoints and embeddings at a few moments of each track.
+# 2. Select sampled keypoints in memory and extract re-identification embeddings near keyframes.
 sampled = boxes.sample_for_association()
-points = estimate_keypoints(VIDEOS, tracker, sampled, min_confidence=pose_card.confidence_threshold)
-embeddings = extract_reidentification_embeddings(VIDEOS, encoder, sampled)
+sample_points = points.for_boxes(sampled)
+reid_boxes = sample_keyframe_boxes(VIDEOS, boxes)
+embeddings = extract_reidentification_embeddings(VIDEOS, encoder, reid_boxes)
 
 # 3. Decide which tracks are the same person.
-associations = associate_tracks(points, cameras, boxes, embeddings)
+associations = associate_tracks(sample_points, cameras, boxes, embeddings)
 print(associations.linked)
 print(associations.unresolved)
 
-# 4. Get keypoints for every linked person.
+# 4. Keep and relabel keypoints for every linked person in memory.
 linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=EDGE_MARGIN_PX)
-linked_points = estimate_keypoints(VIDEOS, tracker, linked_boxes, min_confidence=pose_card.confidence_threshold)
+linked_points = points.for_boxes(linked_boxes)
 ```
 
 `linked_points` holds the keypoints of every linked person, with the same `object_id` in every camera.
 Object 0 is the person whose boxes cover the most image area, summed across cameras.
 
-Each numbered step reads the videos again.
-The models in steps 2 and 4 run only on the boxes you pass them.
-On the one recording that was profiled, decoding the videos took most of the time in every step, so step 2 cost about as much as step 4 despite running on far fewer boxes.
+Decoding full-length videos dominates multi-pass pipelines.
+`track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.for_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
+`sample_keyframe_boxes` chooses boxes near video keyframes so `extract_reidentification_embeddings` can seek directly to those frames instead of decoding every frame again.
+The separate `track_objects` and `estimate_keypoints` functions remain available when you only need one stage.
 
 ## Read the result
 

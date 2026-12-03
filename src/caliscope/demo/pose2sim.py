@@ -51,10 +51,10 @@ from caliscope.api import (
     CameraData,
     associate_tracks,
     calibrate_extrinsics,
-    estimate_keypoints,
     estimate_vertical,
     extract_reidentification_embeddings,
-    track_objects,
+    sample_keyframe_boxes,
+    track_objects_and_keypoints,
 )
 from caliscope.estimators.model_store import ensure_model
 from caliscope.estimators.vertical import GEOCALIB_FIELDS_SPEC
@@ -719,12 +719,19 @@ def _run_demo(args: argparse.Namespace) -> None:
     tracker = OnnxTracker(pose_card)
     encoder = ReidentificationEncoder(reid_card)
 
-    print(f"[2/6] Detecting and tracking people (frame_step={args.frame_step})...", flush=True)
+    print(f"[2/6] Detecting, tracking, and estimating 2D pose (frame_step={args.frame_step})...", flush=True)
     t0 = time.perf_counter()
     timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {c: 0 for c in videos})
-    boxes = track_objects(videos, tracker.detector, timestamps=timestamps, frame_step=args.frame_step)
+    boxes, points = track_objects_and_keypoints(
+        videos,
+        tracker.detector,
+        tracker,
+        timestamps=timestamps,
+        frame_step=args.frame_step,
+        min_confidence=pose_card.confidence_threshold,
+    )
     print(
-        f"    tracked {len(boxes.df)} boxes in {time.perf_counter() - t0:.1f}s "
+        f"    tracked {len(boxes.df)} boxes and {len(points.df)} keypoints in {time.perf_counter() - t0:.1f}s "
         f"(tracks/cam: {boxes.df.groupby('cam_id').track_id.nunique().to_dict()})",
         flush=True,
     )
@@ -732,7 +739,7 @@ def _run_demo(args: argparse.Namespace) -> None:
     print("[3/6] Calibrating camera extrinsics from the primary walking subject...", flush=True)
     t0 = time.perf_counter()
     subject_boxes = boxes.exclude_edge_boxes().primary_tracks()
-    primary_points = estimate_keypoints(videos, tracker, subject_boxes, min_confidence=pose_card.confidence_threshold)
+    primary_points = points.for_boxes(subject_boxes)
     run = calibrate_extrinsics(primary_points, unposed_cameras, constraints=None, refine_intrinsics=False)
     volume = run.capture_volume
     n_posed = len(volume.camera_array.posed_cameras)
@@ -773,11 +780,12 @@ def _run_demo(args: argparse.Namespace) -> None:
     print("[5/6] Associating all people across cameras and triangulating 3D pose...", flush=True)
     t0 = time.perf_counter()
     sampled = boxes.sample_for_association()
-    sample_points = estimate_keypoints(videos, tracker, sampled, min_confidence=pose_card.confidence_threshold)
-    embeddings = extract_reidentification_embeddings(videos, encoder, sampled)
+    sample_points = points.for_boxes(sampled)
+    reid_boxes = sample_keyframe_boxes(videos, boxes)
+    embeddings = extract_reidentification_embeddings(videos, encoder, reid_boxes)
     associations = associate_tracks(sample_points, volume.camera_array, boxes, embeddings)
     linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=0)
-    linked_points = estimate_keypoints(videos, tracker, linked_boxes, min_confidence=pose_card.confidence_threshold)
+    linked_points = points.for_boxes(linked_boxes)
     world_points = linked_points.triangulate(volume.camera_array)
     n_people = len(world_points.df["object_id"].unique())
     if n_people == 0 or len(world_points.df) == 0:

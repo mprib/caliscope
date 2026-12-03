@@ -70,6 +70,31 @@ class ReidentificationEmbeddings:
     def __len__(self) -> int:
         return len(self._index)
 
+    def track_mean_vectors(self) -> dict[tuple[int, int], NDArray[np.float32]]:
+        """Return one L2-normalized mean embedding per ``(cam_id, track_id)``.
+
+        Averages all stored unit vectors for each camera track and re-normalizes
+        to unit length. Tracks whose mean vector has norm < 1e-6 are omitted
+        rather than producing NaN.
+        """
+        if len(self._index) == 0:
+            return {}
+
+        cam_ids = self._index["cam_id"].to_numpy(dtype=np.int64)
+        track_ids = self._index["track_id"].to_numpy(dtype=np.int64)
+        grouped: dict[tuple[int, int], list[int]] = {}
+        for row_idx, (cam_id, track_id) in enumerate(zip(cam_ids.tolist(), track_ids.tolist(), strict=True)):
+            grouped.setdefault((cam_id, track_id), []).append(row_idx)
+
+        means: dict[tuple[int, int], NDArray[np.float32]] = {}
+        for key, row_indices in grouped.items():
+            mean_vec = self._vectors[row_indices].mean(axis=0, dtype=np.float64)
+            norm = float(np.linalg.norm(mean_vec))
+            if norm < 1e-6 or not np.isfinite(norm):
+                continue
+            means[key] = (mean_vec / norm).astype(np.float32)
+        return means
+
     def to_npz(self, path: str | Path) -> None:
         """Save keys and vectors as a compressed npz file."""
         path = Path(path)

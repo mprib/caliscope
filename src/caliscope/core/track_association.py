@@ -427,15 +427,25 @@ def _validate_association_inputs(
             "object_id (0 or greater)"
         )
 
-    absent = sorted(set(_moments_by_track(df)) - set(_moments_by_track(boxes.df)))
+    boxes_df = boxes.df
+    absent = sorted(set(_moments_by_track(df)) - set(_moments_by_track(boxes_df)))
     if absent:
         raise ValueError(f"points name (cam_id, track_id) {absent} absent from the boxes")
 
-    sampled = pd.MultiIndex.from_frame(df[["sync_index", "cam_id", "track_id"]].drop_duplicates())
-    if not sampled.isin(pd.MultiIndex.from_frame(embeddings.index)).any():
+    emb_index = embeddings.index
+    point_tracks = pd.MultiIndex.from_frame(df[["cam_id", "track_id"]].drop_duplicates())
+    emb_tracks = pd.MultiIndex.from_frame(emb_index[["cam_id", "track_id"]].drop_duplicates())
+    has_track_overlap = bool(point_tracks.isin(emb_tracks).any())
+
+    box_keys = pd.MultiIndex.from_frame(boxes_df[["sync_index", "cam_id", "track_id"]])
+    emb_keys = pd.MultiIndex.from_frame(emb_index[["sync_index", "cam_id", "track_id"]])
+    has_box_overlap = bool(emb_keys.isin(box_keys).any())
+
+    if not (has_track_overlap and has_box_overlap):
         raise ValueError(
-            "reidentification_embeddings hold no embedding for any sampled box of the points; run "
-            "extract_reidentification_embeddings on the same sampled boxes as estimate_keypoints"
+            "reidentification_embeddings hold no usable embedding matching both the points' tracks "
+            "and the supplied boxes; run extract_reidentification_embeddings on boxes from the same "
+            "tracking run (for example via sample_keyframe_boxes or sample_for_association)"
         )
 
     cam_ids = sorted(int(c) for c in df["cam_id"].unique().tolist())
@@ -639,7 +649,8 @@ def _match_moments(
 
     A pair has an opportunity at each moment both tracks share at least
     MIN_KEYPOINTS_PER_MOMENT keypoints, and a match where the matching puts
-    them in one group. A box with no embedding is matched on geometry alone.
+    them in one group. Appearance similarity uses each track's L2-normalized
+    mean embedding; a track with no embedding is matched on geometry alone.
 
     Also returns, for each track the matching left out because it and another
     track of its camera fit the same group, the track it was most often left
@@ -653,10 +664,7 @@ def _match_moments(
         for moment, distance in at_moments.items():
             distances.setdefault(moment, {})[key_a, key_b] = distance
 
-    vectors: dict[tuple[int, _TrackKey], NDArray[np.float32]] = {}
-    index = embeddings.index[["sync_index", "cam_id", "track_id"]].to_numpy(dtype=np.int64)
-    for (sync_index, cam_id, track_id), vector in zip(index.tolist(), embeddings.vectors):
-        vectors[sync_index, (cam_id, track_id)] = vector
+    track_vectors = embeddings.track_mean_vectors()
 
     opportunities: dict[_TrackPair, set[int]] = {}
     matches: dict[_TrackPair, set[int]] = {}
@@ -671,7 +679,7 @@ def _match_moments(
             opportunities.setdefault((key_a, key_b), set()).add(moment)
         affinity = geometric_affinity(distance, MAX_PAIR_DISTANCE)
         for key_a, key_b in pairs:
-            vector_a, vector_b = vectors.get((moment, key_a)), vectors.get((moment, key_b))
+            vector_a, vector_b = track_vectors.get(key_a), track_vectors.get(key_b)
             if vector_a is None or vector_b is None:
                 continue
             a, b = position[key_a], position[key_b]

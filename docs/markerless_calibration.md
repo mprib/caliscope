@@ -62,7 +62,7 @@ Lower `margin_px` (or pass `0`) if a camera frames the subject tightly near the 
 The generic `extract_image_points_multicam` entry point remains available; with a detector-backed ONNX tracker, it chooses the largest box independently in each frame.
 
 Each video needs the same camera ID it had during intrinsic calibration.
-Choose the alignment policy by building a `SynchronizedTimestamps` object and passing it to `track_objects`.
+Choose the alignment policy by building a `SynchronizedTimestamps` object and passing it to `track_objects_and_keypoints` (or `track_objects`).
 `SynchronizedTimestamps.from_anchor_frames` takes one frame per camera known to show the same instant, and assumes each camera has a constant frame interval.
 `SynchronizedTimestamps.from_csv_path` uses per-frame timestamps, and `SynchronizedTimestamps.from_video_paths` assumes the videos start and stop together.
 The tracking workflow does not infer timing offsets from body motion.
@@ -70,7 +70,7 @@ The generic [multicamera extraction workflow](scripting.md#step-4-extract-time-a
 
 Record the calibration subject's height in meters (or measure the distance between two cameras in meters) to set metric scale.
 
-For sideways videos, pass `rotation_counts` to `track_objects`, for example `rotation_counts={2: 1}` to turn camera 2 by one quarter turn for tracking.
+For sideways videos, pass `rotation_counts` to `track_objects_and_keypoints` (or `track_objects`), for example `rotation_counts={2: 1}` to turn camera 2 by one quarter turn for tracking.
 Saved boxes record the rotation for the keypoint pass; both boxes and keypoints return in the original image coordinates.
 
 ## Run the calibration
@@ -86,9 +86,8 @@ from caliscope import MODELS_DIR
 from caliscope.api import (
     CameraArray,
     calibrate_extrinsics,
-    estimate_keypoints,
     estimate_vertical,
-    track_objects,
+    track_objects_and_keypoints,
 )
 from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.reporting import print_extrinsic_report
@@ -115,14 +114,20 @@ if not card.detector.onnx_exists:
     download_and_extract_model(card.detector, MODELS_DIR)
 tracker = OnnxTracker(card)
 
-# Detect and track boxes, drop border-clipped boxes (24 px default), and keep the primary person.
+# Detect, track, and estimate keypoints in one pass over the videos.
+# Drop border-clipped boxes (24 px default), keep the primary person, and select their keypoints in memory.
 cameras = CameraArray.from_toml(CAMERA_ARRAY_TOML)
 timestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
-box_tracks = track_objects(VIDEOS, tracker.detector, timestamps=timestamps, frame_step=1)
+box_tracks, all_points = track_objects_and_keypoints(
+    VIDEOS,
+    tracker.detector,
+    tracker,
+    timestamps=timestamps,
+    frame_step=1,
+    min_confidence=card.confidence_threshold,
+)
 subject_boxes = box_tracks.exclude_edge_boxes().primary_tracks()
-
-# Estimate keypoints only in the retained boxes.
-image_points = estimate_keypoints(VIDEOS, tracker, subject_boxes, min_confidence=card.confidence_threshold)
+image_points = all_points.for_boxes(subject_boxes)
 
 # Solve poses from unconstrained body keypoints.
 # Keep the measured intrinsics fixed.

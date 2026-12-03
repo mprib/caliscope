@@ -146,7 +146,9 @@ __all__ = [
     "extract_image_points",
     "extract_image_points_multicam",
     "track_objects",
+    "track_objects_and_keypoints",
     "estimate_keypoints",
+    "sample_keyframe_boxes",
     "extract_reidentification_embeddings",
     "associate_tracks",
     "calibrate_intrinsics",
@@ -196,6 +198,42 @@ def track_objects(
         )
 
 
+def track_objects_and_keypoints(
+    videos: Mapping[int, Path | str],
+    detector: Any,
+    keypoint_tracker: Any,
+    *,
+    timestamps: SynchronizedTimestamps,
+    min_confidence: float,
+    frame_step: int = 1,
+    rotation_counts: Mapping[int, int] | None = None,
+    progress: ProgressCallback | None = _AUTO,
+) -> tuple[BoxTracks, ImagePoints]:
+    """Detect, track, and estimate 2D keypoints in one video pass per camera.
+
+    Decoding video is the dominant cost on long recordings. Running detection,
+    tracking, and pose estimation in a single pass avoids decoding the videos
+    again for calibration, track association, and triangulation; filter and
+    relabel the returned points in memory with ``points.for_boxes(subset)``.
+
+    Both ``boxes`` and ``points`` carry matching unlinked negative
+    ``object_id``s per ``(cam_id, track_id)``.
+    """
+    from caliscope.core.object_tracking import track_objects_and_keypoints as _track_both
+
+    with _auto_progress(progress, label="Tracking people and keypoints", unit="boxes") as resolved_progress:
+        return _track_both(
+            videos,
+            detector,
+            keypoint_tracker,
+            timestamps=timestamps,
+            min_confidence=min_confidence,
+            frame_step=frame_step,
+            rotation_counts=rotation_counts,
+            progress=resolved_progress,
+        )
+
+
 def estimate_keypoints(
     videos: Mapping[int, Path | str],
     keypoint_tracker: Any,
@@ -224,6 +262,30 @@ def estimate_keypoints(
         )
 
 
+def sample_keyframe_boxes(
+    videos: Mapping[int, Path | str],
+    box_tracks: BoxTracks,
+    *,
+    min_frames_per_track: int = 4,
+    max_frames_per_track: int = 12,
+) -> BoxTracks:
+    """Select keyframe-snapped boxes per track for fast re-identification extraction.
+
+    Inspects packet headers without decoding video frames and caches each
+    active camera's keyframe index so a following
+    ``extract_reidentification_embeddings`` call can seek directly to those
+    keyframes instead of decoding full videos.
+    """
+    from caliscope.core.object_tracking import sample_keyframe_boxes as _sample_keyframe_boxes
+
+    return _sample_keyframe_boxes(
+        videos,
+        box_tracks,
+        min_frames_per_track=min_frames_per_track,
+        max_frames_per_track=max_frames_per_track,
+    )
+
+
 def extract_reidentification_embeddings(
     videos: Mapping[int, Path | str],
     encoder: Any,
@@ -233,9 +295,10 @@ def extract_reidentification_embeddings(
 ) -> ReidentificationEmbeddings:
     """Encode the crop inside each tracked box as one re-identification embedding.
 
-    Run it on the same sampled boxes as the keypoint pass that feeds
-    associate_tracks. Each embedding is keyed by its box's sync_index, cam_id
-    and track_id.
+    Typically run on ``sample_keyframe_boxes(videos, boxes)`` (for fast
+    keyframe-seeking extraction) or ``boxes.sample_for_association()``. Each
+    embedding is keyed by its box's ``sync_index``, ``cam_id``, and
+    ``track_id``.
 
     The encoder may be called concurrently, once per camera. Supply a
     thread-safe encoder or serialize access before calling this function.
@@ -485,12 +548,12 @@ def extract_image_points_multicam(
         ValueError: If frame_step < 1.
     """
     import concurrent.futures
-    import os
     import pandas as pd
     from concurrent.futures import ThreadPoolExecutor
 
     from caliscope.recording.frame_source import FrameSource
     from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+    from caliscope.recording.video_utils import camera_thread_budget
 
     if frame_step < 1:
         raise ValueError(f"frame_step must be >= 1, got {frame_step}")
@@ -507,7 +570,7 @@ def extract_image_points_multicam(
 
     # Cameras decode concurrently; split the core budget so their multi-threaded
     # decoders share cores instead of oversubscribing and thrashing.
-    decode_threads = max(1, (os.cpu_count() or 4) // len(video_paths))
+    max_workers, decode_threads = camera_thread_budget(len(video_paths))
 
     with _auto_progress(progress) as progress:
         # Build sync mapping
@@ -584,7 +647,6 @@ def extract_image_points_multicam(
                 frame_source.close()
 
         # Process cameras concurrently
-        max_workers = min(len(video_paths), 8)
         all_camera_rows: list[list[dict]] = []
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:

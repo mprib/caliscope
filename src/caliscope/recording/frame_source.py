@@ -11,16 +11,19 @@ rather than core/.
 """
 
 import logging
+from bisect import bisect_right
 from collections.abc import Set
+from fractions import Fraction
 from pathlib import Path
 from threading import Lock
 from typing import Iterator, Self
 
-import numpy as np
 import av
+import numpy as np
 from av.video.frame import VideoFrame
 
 from caliscope.packets import FramePacket, PixelFormat
+from caliscope.recording.video_utils import VideoIndex
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +48,9 @@ class FrameSource:
         decode_threads: int = 0,
         wanted_indices: Set[int] | None = None,
         pixel_format: PixelFormat = PixelFormat.BGR,
+        video_index: VideoIndex | None = None,
     ) -> None:
-        """Open cam_<cam_id>.mp4 in video_directory for forward-only reading.
+        """Open cam_<cam_id>.mp4 in video_directory for frame reading.
 
         decode_threads caps the per-stream decode thread count; pass a share of
         the core budget (cpu_count // n_cameras) when several sources decode
@@ -56,6 +60,10 @@ class FrameSource:
         wanted_indices, when provided, limits which frames get BGR conversion.
         next_frame silently skips unwanted frames. When None, every frame is
         wanted.
+
+        video_index, when provided alongside wanted_indices, enables keyframe
+        seeking to skip unwanted GOPs. Leave None for sequential forward-only
+        reading.
         """
         video_path = video_directory / f"cam_{cam_id}.mp4"
         self._open(
@@ -64,6 +72,7 @@ class FrameSource:
             decode_threads=decode_threads,
             wanted_indices=wanted_indices,
             pixel_format=pixel_format,
+            video_index=video_index,
         )
 
     @classmethod
@@ -74,6 +83,7 @@ class FrameSource:
         decode_threads: int = 0,
         wanted_indices: Set[int] | None = None,
         pixel_format: PixelFormat = PixelFormat.BGR,
+        video_index: VideoIndex | None = None,
     ) -> Self:
         """Construct from an explicit video file path instead of the cam_N.mp4 convention."""
         instance = cls.__new__(cls)
@@ -83,6 +93,7 @@ class FrameSource:
             decode_threads=decode_threads,
             wanted_indices=wanted_indices,
             pixel_format=pixel_format,
+            video_index=video_index,
         )
         return instance
 
@@ -93,13 +104,19 @@ class FrameSource:
         decode_threads: int,
         wanted_indices: Set[int] | None,
         pixel_format: PixelFormat = PixelFormat.BGR,
+        video_index: VideoIndex | None = None,
     ) -> None:
         """Shared initialization. Call exactly once."""
         self.cam_id = cam_id
         self.video_path = video_path
-        self._wanted: Set[int] | None = wanted_indices
-        self._last_wanted: int | None = max(wanted_indices) if wanted_indices else None
+        self._wanted: frozenset[int] | None = frozenset(wanted_indices) if wanted_indices is not None else None
+        self._wanted_sorted: tuple[int, ...] = (
+            tuple(sorted(i for i in self._wanted if i >= 0)) if self._wanted is not None else ()
+        )
+        self._wanted_pos: int = 0
+        self._last_wanted: int | None = self._wanted_sorted[-1] if self._wanted_sorted else None
         self._pixel_format = pixel_format
+        self._decode_threads = decode_threads
 
         if not self.video_path.exists():
             raise FileNotFoundError(f"Video file not found: {self.video_path}")
@@ -109,6 +126,7 @@ class FrameSource:
         self._lock = Lock()
         self._frame_iterator: Iterator[VideoFrame] | None = None
         self._frame_index = -1
+        self._last_yielded_index = -1
 
         if self._video_stream.time_base is None:
             raise ValueError(f"Video stream has no time_base: {self.video_path}")
@@ -128,6 +146,37 @@ class FrameSource:
             frame_count = int(self._container.duration / 1_000_000 * self.fps)
         self.frame_count = frame_count
 
+        self._seek_enabled = False
+        self._video_index: VideoIndex | None = None
+        self._pts_to_index: dict[int, int] = {}
+        self._seek_count = 0
+        self._decoded_count = 0
+        self._fallback_count = 0
+
+        if video_index is not None and self._wanted is not None and self._wanted_sorted:
+            if not video_index.usable:
+                logger.warning(
+                    f"VideoIndex for {self.video_path} is unusable ({video_index.unusable_reason}); "
+                    "using sequential decode"
+                )
+            else:
+                resolved = self.video_path.resolve()
+                st = resolved.stat()
+                matches = (
+                    video_index.path == resolved
+                    and video_index.file_size == st.st_size
+                    and video_index.mtime_ns == st.st_mtime_ns
+                    and video_index.stream_index == self._video_stream.index
+                    and video_index.time_base
+                    == Fraction(self._video_stream.time_base.numerator, self._video_stream.time_base.denominator)
+                )
+                if not matches:
+                    logger.warning(f"VideoIndex source mismatch for {self.video_path}; using sequential decode")
+                else:
+                    self._seek_enabled = True
+                    self._video_index = video_index
+                    self._pts_to_index = {pts: idx for idx, pts in enumerate(video_index.display_pts)}
+
         self._closed = False
 
     @property
@@ -138,60 +187,171 @@ class FrameSource:
     def last_frame_index(self) -> int:
         return self.frame_count - 1
 
+    def _make_packet(self, frame: VideoFrame, frame_index: int) -> FramePacket:
+        frame_time = frame.pts * self._time_base if frame.pts is not None else 0.0
+
+        if self._pixel_format == PixelFormat.GRAY:
+            assert frame.format.name in ("yuv420p", "yuvj420p"), (
+                f"Expected yuv420p/yuvj420p for Y-plane extraction, got {frame.format.name}"
+            )
+            y_plane = frame.planes[0]
+            h = frame.height
+            w = frame.width
+            frame_array = np.ascontiguousarray(
+                np.frombuffer(y_plane, dtype=np.uint8).reshape(h, y_plane.line_size)[:, :w]
+            )
+        else:
+            frame_array = frame.to_ndarray(format="bgr24")
+
+        return FramePacket(
+            cam_id=self.cam_id,
+            frame_index=frame_index,
+            frame_time=frame_time,
+            frame=frame_array,
+            pixel_format=self._pixel_format,
+        )
+
+    def _fallback_to_sequential(self, reason: str) -> FramePacket | None:
+        logger.warning(f"Seeking failed for {self.video_path} ({reason}); falling back to sequential decode")
+        self._fallback_count += 1
+        self._seek_enabled = False
+        self._video_index = None
+        self._pts_to_index = {}
+
+        if self._container is not None:
+            self._container.close()
+        self._container = av.open(str(self.video_path))
+        self._video_stream = self._container.streams.video[0]
+        self._video_stream.thread_type = "AUTO"
+        if self._decode_threads > 0:
+            self._video_stream.codec_context.thread_count = self._decode_threads
+        self._frame_iterator = self._container.decode(self._video_stream)
+        self._frame_index = -1
+
+        return self._next_frame_sequential()
+
+    def _next_frame_sequential(self) -> FramePacket | None:
+        assert self._container is not None
+        if self._frame_iterator is None:
+            self._frame_iterator = self._container.decode(self._video_stream)
+
+        try:
+            while True:
+                frame = next(self._frame_iterator)
+                self._decoded_count += 1
+                self._frame_index += 1
+                i = self._frame_index
+
+                # Past the last wanted frame — done.
+                if self._last_wanted is not None and i > self._last_wanted:
+                    return None
+
+                # Skip already-emitted frames (after a mid-stream fallback) or unwanted frames.
+                if i <= self._last_yielded_index:
+                    continue
+                if self._wanted is not None and i not in self._wanted:
+                    continue
+
+                self._last_yielded_index = i
+                return self._make_packet(frame, i)
+        except StopIteration:
+            return None
+
+    def _next_frame_seeking(self) -> FramePacket | None:
+        assert self._container is not None
+        assert self._video_index is not None
+        video_index = self._video_index
+        keyframes = video_index.keyframe_indices
+        display_pts = video_index.display_pts
+        pts_to_index = self._pts_to_index
+
+        while self._wanted_pos < len(self._wanted_sorted):
+            w = self._wanted_sorted[self._wanted_pos]
+            if w <= self._last_yielded_index:
+                self._wanted_pos += 1
+                continue
+            if w >= len(display_pts):
+                return None
+
+            pos = bisect_right(keyframes, w) - 1
+            should_seek = False
+            kf = -1
+            if pos >= 0:
+                kf = keyframes[pos]
+                if not (self._frame_iterator is None and kf == 0) and kf > self._frame_index + 1:
+                    should_seek = True
+
+            if should_seek:
+                try:
+                    self._container.seek(display_pts[kf], stream=self._video_stream, backward=True)
+                    self._frame_iterator = self._container.decode(self._video_stream)
+                    self._seek_count += 1
+                except Exception as e:
+                    return self._fallback_to_sequential(f"seek error: {e}")
+
+                prev_idx: int | None = None
+                while True:
+                    try:
+                        frame = next(self._frame_iterator)
+                    except StopIteration:
+                        return self._fallback_to_sequential(f"premature EOF before frame {w}")
+                    self._decoded_count += 1
+                    idx = pts_to_index.get(frame.pts) if frame.pts is not None else None
+                    if idx is None:
+                        return self._fallback_to_sequential(f"unknown PTS {frame.pts} after seek")
+                    if prev_idx is not None and idx <= prev_idx:
+                        return self._fallback_to_sequential(f"non-monotonic PTS index {idx} <= {prev_idx}")
+                    if idx > w:
+                        return self._fallback_to_sequential(f"seek overshot target {w} (landed on {idx})")
+                    prev_idx = idx
+                    self._frame_index = idx
+                    if idx == w:
+                        self._wanted_pos += 1
+                        self._last_yielded_index = idx
+                        return self._make_packet(frame, idx)
+            else:
+                if self._frame_iterator is None:
+                    self._frame_iterator = self._container.decode(self._video_stream)
+
+                while True:
+                    try:
+                        frame = next(self._frame_iterator)
+                    except StopIteration:
+                        if self._seek_count > 0:
+                            return self._fallback_to_sequential(f"premature EOF before frame {w}")
+                        return None
+                    self._decoded_count += 1
+                    idx = pts_to_index.get(frame.pts) if frame.pts is not None else None
+                    if idx is None or idx != self._frame_index + 1:
+                        return self._fallback_to_sequential(
+                            f"unexpected PTS index {idx} (expected {self._frame_index + 1})"
+                        )
+                    self._frame_index = idx
+                    if idx == w:
+                        self._wanted_pos += 1
+                        self._last_yielded_index = idx
+                        return self._make_packet(frame, idx)
+
+        return None
+
     def next_frame(self) -> FramePacket | None:
         """Return the next (wanted) frame as a FramePacket, or None at EOF.
 
         When wanted_indices was set at construction, silently advances past
-        unwanted frames (decoding them but skipping BGR conversion). When no
+        unwanted frames (decoding them without BGR conversion, or seeking over
+        unwanted GOPs when a usable video_index was supplied). When no
         wanted_indices was set, every frame is returned. Stops early once the
         last wanted index has been passed.
         """
         with self._lock:
             if self._container is None:
                 return None
-
-            if self._frame_iterator is None:
-                self._frame_iterator = self._container.decode(self._video_stream)
-
-            try:
-                while True:
-                    frame = next(self._frame_iterator)
-                    self._frame_index += 1
-                    i = self._frame_index
-
-                    # Past the last wanted frame — done.
-                    if self._last_wanted is not None and i > self._last_wanted:
-                        return None
-
-                    # Skip unwanted frames without BGR conversion.
-                    if self._wanted is not None and i not in self._wanted:
-                        continue
-
-                    frame_time = frame.pts * self._time_base if frame.pts is not None else 0.0
-
-                    if self._pixel_format == PixelFormat.GRAY:
-                        assert frame.format.name in ("yuv420p", "yuvj420p"), (
-                            f"Expected yuv420p/yuvj420p for Y-plane extraction, got {frame.format.name}"
-                        )
-                        y_plane = frame.planes[0]
-                        h = frame.height
-                        w = frame.width
-                        frame_array = np.ascontiguousarray(
-                            np.frombuffer(y_plane, dtype=np.uint8).reshape(h, y_plane.line_size)[:, :w]
-                        )
-                    else:
-                        frame_array = frame.to_ndarray(format="bgr24")
-
-                    return FramePacket(
-                        cam_id=self.cam_id,
-                        frame_index=i,
-                        frame_time=frame_time,
-                        frame=frame_array,
-                        pixel_format=self._pixel_format,
-                    )
-
-            except StopIteration:
+            if self._wanted is not None and not self._wanted_sorted:
                 return None
+
+            if self._seek_enabled:
+                return self._next_frame_seeking()
+            return self._next_frame_sequential()
 
     def close(self) -> None:
         """Release video container resources."""

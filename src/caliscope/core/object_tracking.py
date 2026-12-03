@@ -10,25 +10,34 @@ from __future__ import annotations
 
 import concurrent.futures
 import math
-import os
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
-from caliscope.core.box_tracks import BOX_TRACK_COLUMNS, BoxTracks
+from caliscope.core.box_tracks import BOX_TRACK_COLUMNS, MIN_CROP_SIDE_PX, BoxTracks
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.reidentification_embeddings import KEY_COLUMNS, ReidentificationEmbeddings
-from caliscope.recording.frame_source import FrameSource
+from caliscope.packets import PixelFormat
 from caliscope.progress import ProgressCallback
-from caliscope.trackers.byte_tracker import ByteTracker, LOW_SCORE_THRESHOLD
+from caliscope.recording.frame_source import FrameSource
+from caliscope.recording.video_utils import (
+    camera_thread_budget,
+    get_cached_video_index,
+    scan_video_indices,
+)
+from caliscope.trackers.byte_tracker import LOW_SCORE_THRESHOLD, ByteTracker
 from caliscope.trackers.helper import apply_rotation, unrotate_points
 
 if TYPE_CHECKING:
     from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+
+_T = TypeVar("_T")
 
 
 class ObjectDetector(Protocol):
@@ -47,8 +56,325 @@ class CropEncoder(Protocol):
     def encode(self, crops: Sequence[np.ndarray]) -> np.ndarray: ...
 
 
-# Crops narrower or shorter than this many pixels after clamping to the frame are skipped.
-MIN_CROP_SIDE_PX = 2
+@dataclass(frozen=True)
+class _BoxColumnChunk:
+    sync_index: NDArray[np.int64]
+    cam_id: NDArray[np.int64]
+    frame_index: NDArray[np.int64]
+    frame_time: NDArray[np.float64]
+    track_id: NDArray[np.int64]
+    box_x1: NDArray[np.float64]
+    box_y1: NDArray[np.float64]
+    box_x2: NDArray[np.float64]
+    box_y2: NDArray[np.float64]
+    detector_score: NDArray[np.float64]
+    image_width: NDArray[np.int64]
+    image_height: NDArray[np.int64]
+    rotation_count: NDArray[np.int64]
+
+
+@dataclass(frozen=True)
+class _KeypointColumnChunk:
+    sync_index: NDArray[np.int64]
+    cam_id: NDArray[np.int64]
+    frame_index: NDArray[np.int64]
+    frame_time: NDArray[np.float64]
+    keypoint_id: NDArray[np.int64]
+    img_loc_x: NDArray[np.float64]
+    img_loc_y: NDArray[np.float64]
+    confidence: NDArray[np.float64]
+    track_id: NDArray[np.int64]
+
+
+def _empty_box_chunk() -> _BoxColumnChunk:
+    return _BoxColumnChunk(
+        sync_index=np.empty(0, dtype=np.int64),
+        cam_id=np.empty(0, dtype=np.int64),
+        frame_index=np.empty(0, dtype=np.int64),
+        frame_time=np.empty(0, dtype=np.float64),
+        track_id=np.empty(0, dtype=np.int64),
+        box_x1=np.empty(0, dtype=np.float64),
+        box_y1=np.empty(0, dtype=np.float64),
+        box_x2=np.empty(0, dtype=np.float64),
+        box_y2=np.empty(0, dtype=np.float64),
+        detector_score=np.empty(0, dtype=np.float64),
+        image_width=np.empty(0, dtype=np.int64),
+        image_height=np.empty(0, dtype=np.int64),
+        rotation_count=np.empty(0, dtype=np.int64),
+    )
+
+
+def _empty_keypoint_chunk() -> _KeypointColumnChunk:
+    return _KeypointColumnChunk(
+        sync_index=np.empty(0, dtype=np.int64),
+        cam_id=np.empty(0, dtype=np.int64),
+        frame_index=np.empty(0, dtype=np.int64),
+        frame_time=np.empty(0, dtype=np.float64),
+        keypoint_id=np.empty(0, dtype=np.int64),
+        img_loc_x=np.empty(0, dtype=np.float64),
+        img_loc_y=np.empty(0, dtype=np.float64),
+        confidence=np.empty(0, dtype=np.float64),
+        track_id=np.empty(0, dtype=np.int64),
+    )
+
+
+def _assign_unlinked_ids(cam_ids: NDArray[np.int64], track_ids: NDArray[np.int64]) -> dict[tuple[int, int], int]:
+    """Map sorted ``(cam_id, track_id)`` pairs to deterministic negative object_ids (-1, -2, ...)."""
+    camera_tracks = sorted(set(zip(cam_ids.tolist(), track_ids.tolist(), strict=True)))
+    return {camera_track: -(position + 1) for position, camera_track in enumerate(camera_tracks)}
+
+
+def _stamp_object_ids(
+    cam_ids: NDArray[np.int64],
+    track_ids: NDArray[np.int64],
+    unlinked_ids: Mapping[tuple[int, int], int],
+) -> NDArray[np.int64]:
+    return np.fromiter(
+        (
+            unlinked_ids[(cam_id, track_id)]
+            for cam_id, track_id in zip(cam_ids.tolist(), track_ids.tolist(), strict=True)
+        ),
+        dtype=np.int64,
+        count=len(cam_ids),
+    )
+
+
+def _track_pass(
+    videos: Mapping[int, Path | str],
+    detector: ObjectDetector,
+    keypoint_tracker: BoxKeypointTracker | None,
+    *,
+    timestamps: SynchronizedTimestamps,
+    min_confidence: float | None = None,
+    frame_step: int = 1,
+    rotation_counts: Mapping[int, int] | None = None,
+    progress: ProgressCallback | None = None,
+) -> tuple[BoxTracks, ImagePoints | None]:
+    if detector is None:  # pyright: ignore[reportUnnecessaryComparison]
+        raise ValueError("detector must not be None; ensure the model card includes a person detector before tracking.")
+    if frame_step < 1:
+        raise ValueError(f"frame_step must be >= 1, got {frame_step}")
+    if keypoint_tracker is not None:
+        if min_confidence is None or not np.isfinite(min_confidence) or min_confidence < 0:
+            raise ValueError(f"min_confidence must be finite and non-negative, got {min_confidence}")
+        if keypoint_tracker.pixel_format != PixelFormat.BGR:
+            raise ValueError(
+                f"track_objects_and_keypoints requires a BGR keypoint_tracker, got {keypoint_tracker.pixel_format!r}"
+            )
+
+    video_paths = _video_paths(videos)
+    missing = set(video_paths) - set(timestamps.cam_ids)
+    if missing:
+        raise ValueError(f"Timestamps have no entry for cameras {sorted(missing)}")
+    selected_sync_indices = timestamps.sync_indices[::frame_step]
+    rotations = rotation_counts or {}
+    _, decode_threads = camera_thread_budget(len(video_paths))
+
+    def process_camera(
+        cam_id: int, path: Path, stop_event: threading.Event
+    ) -> tuple[_BoxColumnChunk, _KeypointColumnChunk | None]:
+        work = _sync_work(timestamps, cam_id, selected_sync_indices)
+        if progress is not None:
+            progress.on_video_start(cam_id, len(work))
+        if not work:
+            if progress is not None:
+                progress.on_video_complete(cam_id)
+            return _empty_box_chunk(), (_empty_keypoint_chunk() if keypoint_tracker is not None else None)
+
+        tracker = ByteTracker()
+        sync_for_frame = {frame_index: sync_index for sync_index, frame_index in work}
+        source = FrameSource.from_path(
+            path, cam_id=cam_id, decode_threads=decode_threads, wanted_indices=set(sync_for_frame)
+        )
+
+        b_sync: list[int] = []
+        b_frame: list[int] = []
+        b_time: list[float] = []
+        b_track: list[int] = []
+        b_x1: list[float] = []
+        b_y1: list[float] = []
+        b_x2: list[float] = []
+        b_y2: list[float] = []
+        b_score: list[float] = []
+        b_w: list[int] = []
+        b_h: list[int] = []
+        b_rot: list[int] = []
+
+        k_sync: list[NDArray[np.int64]] = []
+        k_frame: list[NDArray[np.int64]] = []
+        k_time: list[NDArray[np.float64]] = []
+        k_kpt: list[NDArray[np.int64]] = []
+        k_x: list[NDArray[np.float64]] = []
+        k_y: list[NDArray[np.float64]] = []
+        k_conf: list[NDArray[np.float64]] = []
+        k_track: list[NDArray[np.int64]] = []
+
+        try:
+            processed = 0
+            while not stop_event.is_set() and (raw := source.next_frame()) is not None:
+                rotation_count = rotations.get(cam_id, 0)
+                src_h, src_w = raw.frame.shape[:2]
+                inference_frame = apply_rotation(raw.frame, rotation_count)
+                inf_h, inf_w = inference_frame.shape[:2]
+                boxes, scores = detector.detect(inference_frame, min_score=LOW_SCORE_THRESHOLD)
+                sync_idx = sync_for_frame[raw.frame_index]
+                frame_time = float(timestamps.time_for(cam_id, raw.frame_index))
+                for track_id, detected_box, detector_score in tracker.update(boxes, scores):
+                    source_box = _unrotate_box(detected_box, rotation_count, src_w, src_h)
+                    b_sync.append(sync_idx)
+                    b_frame.append(raw.frame_index)
+                    b_time.append(frame_time)
+                    b_track.append(int(track_id))
+                    b_x1.append(source_box[0])
+                    b_y1.append(source_box[1])
+                    b_x2.append(source_box[2])
+                    b_y2.append(source_box[3])
+                    b_score.append(float(detector_score))
+                    b_w.append(src_w)
+                    b_h.append(src_h)
+                    b_rot.append(rotation_count)
+
+                    if keypoint_tracker is not None:
+                        assert min_confidence is not None
+                        inference_box = (
+                            float(detected_box[0]),
+                            float(detected_box[1]),
+                            float(detected_box[2]),
+                            float(detected_box[3]),
+                        )
+                        xy, confidence = keypoint_tracker.keypoints_in_box(inference_frame, inference_box)
+                        xy = _unrotate_keypoints(xy, rotation_count, inf_w, inf_h)
+                        keep = _valid_keypoints(xy, confidence, min_confidence, src_w, src_h)
+                        valid_ids = np.flatnonzero(keep).astype(np.int64)
+                        n_valid = len(valid_ids)
+                        if n_valid > 0:
+                            k_sync.append(np.full(n_valid, sync_idx, dtype=np.int64))
+                            k_frame.append(np.full(n_valid, raw.frame_index, dtype=np.int64))
+                            k_time.append(np.full(n_valid, frame_time, dtype=np.float64))
+                            k_kpt.append(valid_ids)
+                            k_x.append(np.asarray(xy[valid_ids, 0], dtype=np.float64))
+                            k_y.append(np.asarray(xy[valid_ids, 1], dtype=np.float64))
+                            k_conf.append(np.asarray(confidence[valid_ids], dtype=np.float64))
+                            k_track.append(np.full(n_valid, int(track_id), dtype=np.int64))
+
+                processed += 1
+                if progress is not None:
+                    progress.on_frame(cam_id, processed, len(boxes))
+        finally:
+            source.close()
+        if progress is not None:
+            progress.on_video_complete(cam_id)
+
+        n_boxes = len(b_sync)
+        box_chunk = (
+            _BoxColumnChunk(
+                sync_index=np.asarray(b_sync, dtype=np.int64),
+                cam_id=np.full(n_boxes, cam_id, dtype=np.int64),
+                frame_index=np.asarray(b_frame, dtype=np.int64),
+                frame_time=np.asarray(b_time, dtype=np.float64),
+                track_id=np.asarray(b_track, dtype=np.int64),
+                box_x1=np.asarray(b_x1, dtype=np.float64),
+                box_y1=np.asarray(b_y1, dtype=np.float64),
+                box_x2=np.asarray(b_x2, dtype=np.float64),
+                box_y2=np.asarray(b_y2, dtype=np.float64),
+                detector_score=np.asarray(b_score, dtype=np.float64),
+                image_width=np.asarray(b_w, dtype=np.int64),
+                image_height=np.asarray(b_h, dtype=np.int64),
+                rotation_count=np.asarray(b_rot, dtype=np.int64),
+            )
+            if n_boxes > 0
+            else _empty_box_chunk()
+        )
+
+        if keypoint_tracker is None:
+            return box_chunk, None
+
+        if k_kpt:
+            total_k = sum(len(arr) for arr in k_kpt)
+            kpt_chunk = _KeypointColumnChunk(
+                sync_index=np.concatenate(k_sync),
+                cam_id=np.full(total_k, cam_id, dtype=np.int64),
+                frame_index=np.concatenate(k_frame),
+                frame_time=np.concatenate(k_time),
+                keypoint_id=np.concatenate(k_kpt),
+                img_loc_x=np.concatenate(k_x),
+                img_loc_y=np.concatenate(k_y),
+                confidence=np.concatenate(k_conf),
+                track_id=np.concatenate(k_track),
+            )
+        else:
+            kpt_chunk = _empty_keypoint_chunk()
+
+        return box_chunk, kpt_chunk
+
+    box_chunks: list[_BoxColumnChunk] = []
+    kpt_chunks: list[_KeypointColumnChunk] = []
+    for box_chunk, kpt_chunk in _run_per_camera_chunks(video_paths, process_camera):
+        if len(box_chunk.sync_index) > 0:
+            box_chunks.append(box_chunk)
+        if kpt_chunk is not None and len(kpt_chunk.sync_index) > 0:
+            kpt_chunks.append(kpt_chunk)
+
+    if not box_chunks:
+        empty_boxes = BoxTracks(pd.DataFrame(columns=list(BOX_TRACK_COLUMNS)))
+        return empty_boxes, (_empty_image_points() if keypoint_tracker is not None else None)
+
+    all_cam_ids = np.concatenate([c.cam_id for c in box_chunks])
+    all_track_ids = np.concatenate([c.track_id for c in box_chunks])
+    # Assigned after all workers finish so thread completion order cannot change the IDs.
+    unlinked_ids = _assign_unlinked_ids(all_cam_ids, all_track_ids)
+    box_object_ids = _stamp_object_ids(all_cam_ids, all_track_ids, unlinked_ids)
+
+    boxes_df = pd.DataFrame(
+        {
+            "sync_index": np.concatenate([c.sync_index for c in box_chunks]),
+            "cam_id": all_cam_ids,
+            "frame_index": np.concatenate([c.frame_index for c in box_chunks]),
+            "frame_time": np.concatenate([c.frame_time for c in box_chunks]),
+            "track_id": all_track_ids,
+            "object_id": box_object_ids,
+            "box_x1": np.concatenate([c.box_x1 for c in box_chunks]),
+            "box_y1": np.concatenate([c.box_y1 for c in box_chunks]),
+            "box_x2": np.concatenate([c.box_x2 for c in box_chunks]),
+            "box_y2": np.concatenate([c.box_y2 for c in box_chunks]),
+            "detector_score": np.concatenate([c.detector_score for c in box_chunks]),
+            "image_width": np.concatenate([c.image_width for c in box_chunks]),
+            "image_height": np.concatenate([c.image_height for c in box_chunks]),
+            "rotation_count": np.concatenate([c.rotation_count for c in box_chunks]),
+        }
+    )
+    box_tracks = BoxTracks(boxes_df)
+
+    if keypoint_tracker is None:
+        return box_tracks, None
+
+    if not kpt_chunks:
+        return box_tracks, _empty_image_points()
+
+    k_cam_ids = np.concatenate([c.cam_id for c in kpt_chunks])
+    k_track_ids = np.concatenate([c.track_id for c in kpt_chunks])
+    k_object_ids = _stamp_object_ids(k_cam_ids, k_track_ids, unlinked_ids)
+    n_kpts = len(k_cam_ids)
+    nan_col = np.full(n_kpts, np.nan, dtype=np.float64)
+
+    points_df = pd.DataFrame(
+        {
+            "sync_index": np.concatenate([c.sync_index for c in kpt_chunks]),
+            "cam_id": k_cam_ids,
+            "frame_index": np.concatenate([c.frame_index for c in kpt_chunks]),
+            "frame_time": np.concatenate([c.frame_time for c in kpt_chunks]),
+            "object_id": k_object_ids,
+            "keypoint_id": np.concatenate([c.keypoint_id for c in kpt_chunks]),
+            "img_loc_x": np.concatenate([c.img_loc_x for c in kpt_chunks]),
+            "img_loc_y": np.concatenate([c.img_loc_y for c in kpt_chunks]),
+            "obj_loc_x": nan_col,
+            "obj_loc_y": nan_col,
+            "obj_loc_z": nan_col,
+            "confidence": np.concatenate([c.confidence for c in kpt_chunks]),
+            "track_id": k_track_ids,
+        }
+    )
+    return box_tracks, ImagePoints(points_df)
 
 
 def track_objects(
@@ -69,72 +395,50 @@ def track_objects(
     and track. IDs run -1, -2, ... over the (cam_id, track_id) pairs in
     ascending order.
     """
-    if frame_step < 1:
-        raise ValueError(f"frame_step must be >= 1, got {frame_step}")
-    video_paths = _video_paths(videos)
-    missing = set(video_paths) - set(timestamps.cam_ids)
-    if missing:
-        raise ValueError(f"Timestamps have no entry for cameras {sorted(missing)}")
-    selected_sync_indices = timestamps.sync_indices[::frame_step]
-    rotations = rotation_counts or {}
-    decode_threads = max(1, (os.cpu_count() or 4) // len(video_paths))
+    boxes, _ = _track_pass(
+        videos,
+        detector,
+        None,
+        timestamps=timestamps,
+        frame_step=frame_step,
+        rotation_counts=rotation_counts,
+        progress=progress,
+    )
+    return boxes
 
-    def process_camera(cam_id: int, path: Path, stop_event: threading.Event) -> list[dict[str, Any]]:
-        work = _sync_work(timestamps, cam_id, selected_sync_indices)
-        if progress is not None:
-            progress.on_video_start(cam_id, len(work))
-        if not work:
-            if progress is not None:
-                progress.on_video_complete(cam_id)
-            return []
 
-        tracker = ByteTracker()
-        sync_for_frame = {frame_index: sync_index for sync_index, frame_index in work}
-        source = FrameSource.from_path(
-            path, cam_id=cam_id, decode_threads=decode_threads, wanted_indices=set(sync_for_frame)
-        )
-        rows: list[dict[str, Any]] = []
-        try:
-            processed = 0
-            while not stop_event.is_set() and (raw := source.next_frame()) is not None:
-                rotation_count = rotations.get(cam_id, 0)
-                inference_frame = apply_rotation(raw.frame, rotation_count)
-                boxes, scores = detector.detect(inference_frame, min_score=LOW_SCORE_THRESHOLD)
-                for track_id, detected_box, detector_score in tracker.update(boxes, scores):
-                    source_box = _unrotate_box(detected_box, rotation_count, raw.frame.shape[1], raw.frame.shape[0])
-                    rows.append(
-                        {
-                            "sync_index": sync_for_frame[raw.frame_index],
-                            "cam_id": cam_id,
-                            "frame_index": raw.frame_index,
-                            "frame_time": timestamps.time_for(cam_id, raw.frame_index),
-                            "track_id": track_id,
-                            "box_x1": source_box[0],
-                            "box_y1": source_box[1],
-                            "box_x2": source_box[2],
-                            "box_y2": source_box[3],
-                            "detector_score": detector_score,
-                            "image_width": raw.frame.shape[1],
-                            "image_height": raw.frame.shape[0],
-                            "rotation_count": rotation_count,
-                        }
-                    )
-                processed += 1
-                if progress is not None:
-                    progress.on_frame(cam_id, processed, len(boxes))
-        finally:
-            source.close()
-        if progress is not None:
-            progress.on_video_complete(cam_id)
-        return rows
+def track_objects_and_keypoints(
+    videos: Mapping[int, Path | str],
+    detector: ObjectDetector,
+    keypoint_tracker: BoxKeypointTracker,
+    *,
+    timestamps: SynchronizedTimestamps,
+    min_confidence: float,
+    frame_step: int = 1,
+    rotation_counts: Mapping[int, int] | None = None,
+    progress: ProgressCallback | None = None,
+) -> tuple[BoxTracks, ImagePoints]:
+    """Detect, track, and estimate 2D keypoints in a single decode pass per video.
 
-    rows = _run_per_camera(video_paths, process_camera)
-    # Assigned after all workers finish so thread completion order cannot change the IDs.
-    camera_tracks = sorted({(int(row["cam_id"]), int(row["track_id"])) for row in rows})
-    unlinked_ids = {camera_track: -(position + 1) for position, camera_track in enumerate(camera_tracks)}
-    for row in rows:
-        row["object_id"] = unlinked_ids[(int(row["cam_id"]), int(row["track_id"]))]
-    return BoxTracks(pd.DataFrame(rows, columns=list(BOX_TRACK_COLUMNS)))
+    Returns ``(boxes, points)`` sharing consistent unlinked negative
+    ``object_id``s per ``(cam_id, track_id)``. Downstream stages
+    (``primary_tracks()``, ``sample_for_association()``,
+    ``apply_associations()``) can then filter and relabel ``points`` in memory
+    via ``points.for_boxes(subset)`` without re-decoding video or re-running
+    pose inference.
+    """
+    boxes, points = _track_pass(
+        videos,
+        detector,
+        keypoint_tracker,
+        timestamps=timestamps,
+        min_confidence=min_confidence,
+        frame_step=frame_step,
+        rotation_counts=rotation_counts,
+        progress=progress,
+    )
+    assert points is not None
+    return boxes, points
 
 
 def estimate_keypoints(
@@ -168,7 +472,7 @@ def estimate_keypoints(
     active_cameras = [cam_id for cam_id in video_paths if cam_id in table_cameras]
     if not active_cameras:
         return _empty_image_points()
-    decode_threads = max(1, (os.cpu_count() or 4) // len(active_cameras))
+    _, decode_threads = camera_thread_budget(len(active_cameras))
 
     def process_camera(cam_id: int, path: Path, stop_event: threading.Event) -> list[dict[str, Any]]:
         camera_boxes = boxes.loc[boxes["cam_id"] == cam_id].copy()
@@ -236,6 +540,40 @@ def estimate_keypoints(
     return ImagePoints(pd.DataFrame(rows)) if rows else _empty_image_points()
 
 
+def sample_keyframe_boxes(
+    videos: Mapping[int, Path | str],
+    box_tracks: BoxTracks,
+    *,
+    min_frames_per_track: int = 4,
+    max_frames_per_track: int = 12,
+) -> BoxTracks:
+    """Select keyframe-snapped boxes per track using the videos' keyframe indices.
+
+    Scans packet headers (without decoding frames) for only the cameras present
+    in ``box_tracks``, populating the process-local video index cache so a
+    following :func:`extract_reidentification_embeddings` call can seek directly
+    to those keyframes without rescanning.
+    """
+    boxes = box_tracks.df
+    table_cameras = set(boxes["cam_id"].unique())
+    missing_cameras = sorted(table_cameras - set(videos))
+    if missing_cameras:
+        raise ValueError(f"BoxTracks contains camera IDs absent from videos: {missing_cameras}")
+    video_paths = _video_paths(videos)
+
+    active_cameras = [cam_id for cam_id in video_paths if cam_id in table_cameras]
+    if not active_cameras:
+        return BoxTracks(boxes.iloc[0:0].copy())
+
+    indices = scan_video_indices({cam_id: video_paths[cam_id] for cam_id in active_cameras})
+    keyframes_by_cam = {cam_id: vi.keyframe_indices if vi.usable else () for cam_id, vi in indices.items()}
+    return box_tracks.sample_at_keyframes(
+        keyframes_by_cam,
+        min_frames_per_track=min_frames_per_track,
+        max_frames_per_track=max_frames_per_track,
+    )
+
+
 def extract_reidentification_embeddings(
     videos: Mapping[int, Path | str],
     encoder: CropEncoder,
@@ -247,7 +585,9 @@ def extract_reidentification_embeddings(
 
     Returns one unit-length vector per box keyed by its sync_index, cam_id and
     track_id. Boxes too small to crop after clamping to the frame are skipped.
-    It is normally run on the same sampled boxes as the association keypoint pass.
+    If a usable video index was already cached (for example by
+    :func:`sample_keyframe_boxes`), FrameSource seeks over unwanted GOPs;
+    otherwise decoding stays sequential forward-only.
 
     The recorded rows are the timing authority for this pass.  It does not
     resynchronize videos or infer observations for gaps in the box table.
@@ -262,14 +602,22 @@ def extract_reidentification_embeddings(
     active_cameras = [cam_id for cam_id in video_paths if cam_id in table_cameras]
     if not active_cameras:
         return _empty_embeddings()
-    decode_threads = max(1, (os.cpu_count() or 4) // len(active_cameras))
+    _, decode_threads = camera_thread_budget(len(active_cameras))
 
     def process_camera(cam_id: int, path: Path, stop_event: threading.Event) -> list[dict[str, Any]]:
         camera_boxes = boxes.loc[boxes["cam_id"] == cam_id].copy()
         by_frame = _rows_by_frame(camera_boxes)
         if progress is not None:
             progress.on_video_start(cam_id, len(by_frame))
-        source = FrameSource.from_path(path, cam_id=cam_id, decode_threads=decode_threads, wanted_indices=set(by_frame))
+        cached_index = get_cached_video_index(path)
+        video_index = cached_index if (cached_index is not None and cached_index.usable) else None
+        source = FrameSource.from_path(
+            path,
+            cam_id=cam_id,
+            decode_threads=decode_threads,
+            wanted_indices=set(by_frame),
+            video_index=video_index,
+        )
         rows: list[dict[str, Any]] = []
         seen_frames: set[int] = set()
         try:
@@ -370,19 +718,34 @@ def _sync_work(timestamps: SynchronizedTimestamps, cam_id: int, sync_indices: li
     ]
 
 
-def _run_per_camera(videos: Mapping[int, Path], work: Any) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _run_per_camera_chunks(
+    videos: Mapping[int, Path],
+    work: Callable[[int, Path, threading.Event], _T],
+) -> list[_T]:
+    results: list[_T] = []
     stop_event = threading.Event()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(videos), 8)) as executor:
-        futures = [executor.submit(work, cam_id, path, stop_event) for cam_id, path in videos.items()]
+    max_workers, _ = camera_thread_budget(len(videos))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        pending: set[concurrent.futures.Future[_T]] = {
+            executor.submit(work, cam_id, path, stop_event) for cam_id, path in videos.items()
+        }
         try:
-            for future in concurrent.futures.as_completed(futures):
-                rows.extend(future.result())
+            while pending:
+                done, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+                for future in done:
+                    results.append(future.result())
         except BaseException:
             stop_event.set()
-            for future in futures:
+            for future in pending:
                 future.cancel()
             raise
+    return results
+
+
+def _run_per_camera(videos: Mapping[int, Path], work: Any) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for camera_rows in _run_per_camera_chunks(videos, work):
+        rows.extend(camera_rows)
     return rows
 
 

@@ -3,6 +3,7 @@
 Pose-based calibration is a scripting alternative to [board-based calibration](calibration_targets.md).
 The standard workflow uses a board or marker with identifiable corners and known dimensions.
 Here, a pose tracker identifies matching body keypoints across synchronized camera views to estimate each camera's relative position and orientation.
+Watch the [video walkthrough](https://youtu.be/JM1aT9WjkJw) for a visual overview of the pipeline.
 
 Without a calibration board of known size, the result needs a separate scale measurement and coordinate frame.
 The example below scales the rig to the subject's height using summed body-segment lengths, estimates vertical from each camera's video with [GeoCalib](https://github.com/cvg/GeoCalib) (bundled as ONNX, requiring nothing beyond the `[tracking]` extra), and sets the floor at the lowest reconstructed 3D point.

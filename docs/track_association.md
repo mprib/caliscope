@@ -5,7 +5,7 @@ Track 3 in camera 0 and track 1 in camera 2 may be the same person, and nothing 
 `associate_tracks` decides which tracks in different cameras show the same person and gives each person one `object_id` across the rig.
 
 It needs cameras with extrinsics.
-To calibrate from a single walking subject first, see [Pose-Based Calibration](markerless_calibration.md).
+To calibrate from a single walking subject first, see [Pose-Based Calibration](pose_based_calibration.md).
 
 !!! warning "Experimental"
     This workflow has been checked on two sets of recordings with reference calibrations, described under [What it was tested on](#what-it-was-tested-on).

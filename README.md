@@ -42,7 +42,7 @@ All three camera rigs shared BioCV's fixed lens intrinsics and RTMPose-m (Halpe2
 | Difference from BioCV (median across 13 participants) | Board | Pose-based (one walk) |
 |---|---:|---:|
 | **Camera geometry** | | |
-|  Camera centre | 0.76 mm | 29.1 mm |
+|  Camera center | 0.76 mm | 29.1 mm |
 |  Camera orientation | 0.007° | 0.25° |
 | **3D reconstructed motion (RMS)** | | |
 |  Joint trajectory, left/right* | 0.2 mm | 1.5 mm |
@@ -52,7 +52,7 @@ All three camera rigs shared BioCV's fixed lens intrinsics and RTMPose-m (Halpe2
 
 *\*Fixed room axes defined by the straight-line walk used for pose-based calibration (forward/backward along the walkway, left/right across it).*
 
-Board calibration agreed with the reference to a median camera-centre difference of 0.76 mm and joint angle difference of 0.09°.
+Board calibration agreed with the reference to a median camera-center difference of 0.76 mm and joint angle difference of 0.09°.
 Pose-based calibration from a single straight-line walk preserved joint angles and left/right and vertical positions, but shifted positions along the walkway depending on location.
 A potential reason is that a single straight walk concentrates keypoints in a narrow corridor along one axis.
 Broader movement patterns may produce different results.
@@ -88,15 +88,11 @@ volume = volume.oriented(up=vertical.up_per_cam)  # +Z now points up
 volume.save("capture_volume_level")
 ```
 
-Vertical estimates come from a [GeoCalib](https://github.com/cvg/GeoCalib) model converted to ONNX.
-In the [nine-camera BioCV benchmark](https://mprib.github.io/caliscope/validation/#orienting-scaling-and-setting-floor-height-without-a-board), single-camera estimates averaged 1.23° from vertical and combining nine cameras brought the mean error to 0.27°.
+Vertical estimates come from a [GeoCalib](https://github.com/cvg/GeoCalib) model converted to ONNX (see the [BioCV vertical-alignment benchmark](https://mprib.github.io/caliscope/validation/#orienting-scaling-and-setting-floor-height-without-a-board)).
 They need the `[tracking]` extra, and the model downloads on first use.
 The [scripting guide](https://mprib.github.io/caliscope/scripting/) covers the full workflow, including setting world scale and the floor plane without a board.
 
 ## Demo
-
-Recorded with v0.9.0.
-The current interface differs.
 
 https://github.com/user-attachments/assets/b8bb78de-866e-4ba2-b5c7-674e3a33dd9e
 

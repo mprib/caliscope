@@ -15,6 +15,9 @@ Caliscope is an open-source Python toolkit that calibrates multicamera rigs for 
 From calibration videos, it estimates each camera's focal length and lens distortion, as well as its position and orientation relative to the other cameras.
 Run it from the desktop app, which visualizes each stage of processing, or from the scripting API for routine workflows.
 
+In a nine-camera benchmark against a Qualisys-aligned reference, board-based calibration agrees to sub-millimeter accuracy.
+Without a board, calibrating from a single walking video still recovers 3D joint angles within 0.2°, with a small translation shift (~1.4 cm) along the walking direction and roughly 1% scale error (see [Validation](#validation)).
+
 ## Calibration features
 
 | Feature | What you can do |

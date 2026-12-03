@@ -12,7 +12,7 @@ uv pip install caliscope[gui]   # adds desktop app, 3D visualization, and pose t
 
 Everything below uses the `caliscope.api` module.
 A complete working script is in `scripts/demo_api.py`.
-For a complete pose-based calibration recipe using a person and RTMPose, see [Pose-Based Calibration](markerless_calibration.md).
+For a complete pose-based calibration recipe using a person and RTMPose, see [Pose-Based Calibration](pose_based_calibration.md).
 
 For an alternate workflow, `scripts/demo/demo_shared_video_calibration.py` calibrates both intrinsics and extrinsics from one synchronized ChArUco recording.
 The script detects the board once, uses each camera's observations for intrinsic calibration, then uses the combined observations for extrinsic calibration.
@@ -407,7 +407,7 @@ Use `box_tracks.to_csv(path)` and `BoxTracks.from_csv(path)` to save and reload 
 Empty results retain their schema; these new entry points return empty containers when nothing is observed.
 No source gaps are filled.
 The generic extraction entry points retain their existing behavior.
-See [pose-based calibration](markerless_calibration.md) for model setup, recording assumptions and the complete workflow.
+See [pose-based calibration](pose_based_calibration.md) for model setup, recording assumptions and the complete workflow.
 To link several people across calibrated cameras, see [cross-camera track association](track_association.md).
 
 ## Triangulate with calibrated cameras

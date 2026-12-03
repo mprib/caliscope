@@ -14,6 +14,7 @@ import pytest
 from PySide6.QtTest import QSignalSpy
 
 from caliscope.cameras.camera_array import CameraArray, CameraData
+from caliscope.core.capture_volume import CaptureVolume
 from caliscope.workspace_coordinator import WorkspaceCoordinator
 
 
@@ -254,12 +255,15 @@ def test_rotation_from_multi_camera_presenter_is_persisted(tmp_path: Path, qapp)
     presenter = coordinator.create_multi_camera_presenter()
     presenter.rotation_changed.connect(coordinator.persist_camera_rotation)
     presenter.set_cameras(coordinator.camera_array.cameras)
+    rotation_spy = QSignalSpy(coordinator.camera_rotation_changed)
     calibration_spy = QSignalSpy(coordinator.calibration_changed)
 
     presenter.set_rotation(0, 1)
 
     assert coordinator.camera_repository.load().cameras[0].rotation_count == 1
-    assert calibration_spy.count() == 1
+    assert rotation_spy.count() == 1
+    assert rotation_spy.at(0) == [0, 1]
+    assert calibration_spy.count() == 0
     presenter.cleanup()
 
 
@@ -328,3 +332,496 @@ def test_generated_outputs_never_write_into_read_only_input_dirs(tmp_path: Path,
     finally:
         for d in (intrinsic_dir, extrinsic_dir, recording_session):
             os.chmod(d, 0o755)
+
+
+# ---------------------------------------------------------------------------
+# GH #1047: Detection rotation persistence with calibration snapshots
+# ---------------------------------------------------------------------------
+
+
+def _make_calibrated_camera(
+    cam_id: int,
+    *,
+    rotation_count: int = 0,
+    tx: float = 0.0,
+) -> CameraData:
+    return CameraData(
+        cam_id=cam_id,
+        size=(640, 480),
+        rotation_count=rotation_count,
+        matrix=np.array([[500.0, 0.0, 320.0], [0.0, 500.0, 240.0], [0.0, 0.0, 1.0]]),
+        distortions=np.zeros(5),
+        rotation=np.eye(3),
+        translation=np.array([tx, 0.0, 2.0]),
+    )
+
+
+def _make_capture_volume(cameras: dict[int, CameraData]) -> CaptureVolume:
+    import pandas as pd
+    from caliscope.core.point_data import ImagePoints, WorldPoints
+
+    cam_ids = sorted(cameras)
+    img_rows = [
+        {
+            "sync_index": 0,
+            "cam_id": cid,
+            "object_id": 0,
+            "keypoint_id": kp,
+            "img_loc_x": 320.0 + kp * 10.0,
+            "img_loc_y": 240.0 + kp * 5.0,
+        }
+        for cid in cam_ids
+        for kp in range(4)
+    ]
+    world_rows = [
+        {
+            "sync_index": 0,
+            "frame_time": 0.0,
+            "object_id": 0,
+            "keypoint_id": kp,
+            "x_coord": float(kp) * 0.1,
+            "y_coord": float(kp) * 0.05,
+            "z_coord": 0.0,
+        }
+        for kp in range(4)
+    ]
+    return CaptureVolume(
+        camera_array=CameraArray(cameras),
+        image_points=ImagePoints(pd.DataFrame(img_rows)),
+        world_points=WorldPoints(pd.DataFrame(world_rows)),
+    )
+
+
+def _wait_for_signal(signal, timeout_ms: int = 5000) -> bool:
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    loop = QEventLoop()
+    fired = [False]
+
+    def _on_signal(*_args):
+        fired[0] = True
+        loop.quit()
+
+    signal.connect(_on_signal)
+    QTimer.singleShot(timeout_ms, loop.quit)
+    loop.exec()
+    try:
+        signal.disconnect(_on_signal)
+    except (RuntimeError, TypeError):
+        pass
+    return fired[0]
+
+
+def _load_coordinator_workspace(coordinator: WorkspaceCoordinator) -> None:
+    handle = coordinator.load_workspace()
+    coordinator.start_load(handle)
+    assert _wait_for_signal(coordinator.workspace_loaded), "workspace_loaded timed out"
+
+
+def _assert_camera_isolated(ws_cam: CameraData, cv_cam: CameraData) -> None:
+    assert ws_cam is not cv_cam
+    for field_name in ("matrix", "distortions", "rotation", "translation"):
+        ws_arr = getattr(ws_cam, field_name)
+        cv_arr = getattr(cv_cam, field_name)
+        assert ws_arr is not None and cv_arr is not None
+        assert not np.shares_memory(ws_arr, cv_arr)
+
+
+def test_detection_rotation_preserved_on_reopen_with_snapshot(tmp_path: Path, qapp, monkeypatch):
+    """GH #1047: Reopening a calibrated project retains workspace rotation_count
+    without modifying or aliasing the capture-volume snapshot."""
+    seed = WorkspaceCoordinator(tmp_path)
+    try:
+        cameras = {0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)}
+        volume = _make_capture_volume(cameras)
+        seed.camera_repository.save(volume.camera_array)
+        seed.capture_volume_repository.save(volume)
+    finally:
+        seed.cleanup()
+
+    coord1 = WorkspaceCoordinator(tmp_path)
+    try:
+        _load_coordinator_workspace(coord1)
+        assert coord1.capture_volume is not None
+        _assert_camera_isolated(coord1.camera_array.cameras[0], coord1.capture_volume.camera_array.cameras[0])
+
+        snapshot_path = coord1.capture_volume_repository.camera_array_path
+        before_bytes = snapshot_path.read_bytes()
+        before_mtime_ns = snapshot_path.stat().st_mtime_ns
+
+        save_calls = []
+        orig_save = coord1.capture_volume_repository.save
+        monkeypatch.setattr(
+            coord1.capture_volume_repository,
+            "save",
+            lambda cv: (save_calls.append(cv), orig_save(cv)),
+        )
+
+        coord1.persist_camera_rotation(0, 1)
+
+        assert save_calls == []
+        assert snapshot_path.read_bytes() == before_bytes
+        assert snapshot_path.stat().st_mtime_ns == before_mtime_ns
+        assert coord1.capture_volume.camera_array.cameras[0].rotation_count == 0
+        assert coord1.camera_array.cameras[0].rotation_count == 1
+    finally:
+        coord1.cleanup()
+
+    coord2 = WorkspaceCoordinator(tmp_path)
+    try:
+        _load_coordinator_workspace(coord2)
+        assert coord2.capture_volume is not None
+        ws_cam0 = coord2.camera_array.cameras[0]
+        cv_cam0 = coord2.capture_volume.camera_array.cameras[0]
+        assert ws_cam0.rotation_count == 1
+        assert cv_cam0.rotation_count == 0
+        _assert_camera_isolated(ws_cam0, cv_cam0)
+        assert np.allclose(ws_cam0.matrix, cv_cam0.matrix)
+        assert np.allclose(ws_cam0.distortions, cv_cam0.distortions)
+        assert np.allclose(ws_cam0.rotation, cv_cam0.rotation)
+        assert np.allclose(ws_cam0.translation, cv_cam0.translation)
+    finally:
+        coord2.cleanup()
+
+
+def test_reopen_discovery_stub_preserves_snapshot_fallback_while_explicit_zero_wins(tmp_path: Path, qapp):
+    """O1: Missing workspace record falls back to snapshot rotation_count;
+    explicitly saved rotation_count=0 overrides the snapshot."""
+    import shutil
+
+    video_src = Path("tests/sessions/4_cam_recording/calibration/extrinsic/cam_0.mp4")
+    extrinsic_dir = tmp_path / "calibration" / "extrinsic"
+    extrinsic_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(video_src, extrinsic_dir / "cam_0.mp4")
+    shutil.copy(video_src, extrinsic_dir / "cam_1.mp4")
+
+    seed = WorkspaceCoordinator(tmp_path)
+    try:
+        bundle_cameras = {
+            0: _make_calibrated_camera(0, rotation_count=2, tx=-0.5),
+            1: _make_calibrated_camera(1, rotation_count=2, tx=0.5),
+        }
+        seed.capture_volume_repository.save(_make_capture_volume(bundle_cameras))
+        # Workspace TOML omits cam 0 entirely, and explicitly stores 0 for cam 1.
+        seed.camera_repository.save(CameraArray({1: _make_calibrated_camera(1, rotation_count=0, tx=0.5)}))
+    finally:
+        seed.cleanup()
+
+    coord = WorkspaceCoordinator(tmp_path)
+    try:
+        _load_coordinator_workspace(coord)
+        assert coord.camera_array.cameras[0].rotation_count == 2
+        assert coord.camera_array.cameras[1].rotation_count == 0
+    finally:
+        coord.cleanup()
+
+
+def test_detection_rotation_preserved_on_capture_volume_update_and_membership(tmp_path: Path, qapp):
+    """GH #1047 + O2: update_capture_volume preserves workspace rotation_count,
+    retains unposed workspace-only cameras, drops stale workspace-only posed cameras,
+    and delivers status_changed on the GUI thread."""
+    from PySide6.QtCore import QThread
+
+    seed = WorkspaceCoordinator(tmp_path)
+    try:
+        bundle_cameras = {0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)}
+        volume = _make_capture_volume(bundle_cameras)
+        seed.capture_volume_repository.save(volume)
+        workspace_cameras = {
+            0: _make_calibrated_camera(0, tx=-0.5),
+            1: _make_calibrated_camera(1, tx=0.5),
+            4: CameraData(cam_id=4, size=(640, 480), rotation_count=1),  # unposed new camera
+            9: _make_calibrated_camera(9, tx=3.0),  # stale workspace-only posed camera
+        }
+        seed.camera_repository.save(CameraArray(workspace_cameras))
+    finally:
+        seed.cleanup()
+
+    coord = WorkspaceCoordinator(tmp_path)
+    try:
+        _load_coordinator_workspace(coord)
+        assert 4 in coord.camera_array.cameras
+        assert 9 not in coord.camera_array.cameras
+
+        # Re-insert a stale workspace-only posed camera to exercise update_capture_volume directly.
+        coord.camera_array.cameras[9] = _make_calibrated_camera(9, tx=3.0)
+        coord.persist_camera_rotation(0, 1)
+
+        assert coord.capture_volume is not None
+        rotated_volume = coord.capture_volume.rotate("z", 15.0)
+        assert rotated_volume.camera_array.cameras[0].rotation_count == 0
+
+        signal_threads: list[QThread] = []
+        coord.status_changed.connect(lambda: signal_threads.append(QThread.currentThread()))
+
+        coord.update_capture_volume(rotated_volume)
+        assert _wait_for_signal(coord.status_changed), "status_changed timed out"
+
+        assert signal_threads == [qapp.thread()]
+        assert coord.camera_array.cameras[0].rotation_count == 1
+        assert coord.camera_repository.load().cameras[0].rotation_count == 1
+        assert 4 in coord.camera_array.cameras
+        assert coord.camera_array.cameras[4].rotation_count == 1
+        assert 9 not in coord.camera_array.cameras
+        _assert_camera_isolated(coord.camera_array.cameras[0], coord.capture_volume.camera_array.cameras[0])
+        assert np.allclose(coord.camera_array.cameras[0].rotation, rotated_volume.camera_array.cameras[0].rotation)
+        assert np.allclose(
+            coord.camera_array.cameras[0].translation, rotated_volume.camera_array.cameras[0].translation
+        )
+    finally:
+        coord.cleanup()
+
+    reopened = WorkspaceCoordinator(tmp_path)
+    try:
+        _load_coordinator_workspace(reopened)
+        assert reopened.camera_array.cameras[0].rotation_count == 1
+        assert reopened.camera_array.cameras[4].rotation_count == 1
+        assert 9 not in reopened.camera_array.cameras
+        assert np.allclose(reopened.camera_array.cameras[0].rotation, rotated_volume.camera_array.cameras[0].rotation)
+    finally:
+        reopened.cleanup()
+
+
+def test_update_capture_volume_sync_workspace_save_beats_inflight_bundle_save(tmp_path: Path, qapp, monkeypatch):
+    """C1: Rotating a camera while a bundle save is in flight is not overwritten on disk."""
+    coord = WorkspaceCoordinator(tmp_path)
+    try:
+        cameras = {0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)}
+        vol = _make_capture_volume(cameras)
+        coord.camera_repository.save(vol.camera_array)
+        coord.load_camera_array()
+
+        entered = threading.Event()
+        release = threading.Event()
+        orig_save = coord.capture_volume_repository.save
+
+        def gated_save(cv):
+            entered.set()
+            release.wait(timeout=5.0)
+            orig_save(cv)
+
+        monkeypatch.setattr(coord.capture_volume_repository, "save", gated_save)
+
+        rotated = vol.rotate("z", 20.0)
+        coord.update_capture_volume(rotated)
+        assert entered.wait(timeout=5.0)
+
+        coord.persist_camera_rotation(0, 2)
+        release.set()
+        assert _wait_for_signal(coord.status_changed), "status_changed timed out"
+
+        assert coord.camera_repository.load().cameras[0].rotation_count == 2
+    finally:
+        coord.cleanup()
+
+    reopened = WorkspaceCoordinator(tmp_path)
+    try:
+        _load_coordinator_workspace(reopened)
+        assert reopened.camera_array.cameras[0].rotation_count == 2
+        assert np.allclose(reopened.camera_array.cameras[0].rotation, rotated.camera_array.cameras[0].rotation)
+    finally:
+        reopened.cleanup()
+
+
+def test_update_capture_volume_coalesces_concurrent_saves_and_recovers_from_failure(tmp_path: Path, qapp, monkeypatch):
+    """C2: Concurrent updates serialize with latest-wins coalescing (A -> B, C saves A then C),
+    and a failed worker still drains pending saves and unlocks future saves."""
+    coord = WorkspaceCoordinator(tmp_path)
+    try:
+        base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
+        coord.camera_repository.save(base.camera_array)
+        coord.load_camera_array()
+
+        vol_a = base.rotate("z", 10.0)
+        vol_b = base.rotate("z", 20.0)
+        vol_c = base.rotate("z", 30.0)
+
+        entered_a = threading.Event()
+        release_a = threading.Event()
+        saved_volumes: list[object] = []
+        orig_save = coord.capture_volume_repository.save
+
+        def tracking_save(cv):
+            saved_volumes.append(cv)
+            if len(saved_volumes) == 1:
+                entered_a.set()
+                release_a.wait(timeout=5.0)
+            orig_save(cv)
+
+        monkeypatch.setattr(coord.capture_volume_repository, "save", tracking_save)
+
+        coord.update_capture_volume(vol_a)
+        assert entered_a.wait(timeout=5.0)
+        coord.update_capture_volume(vol_b)
+        coord.update_capture_volume(vol_c)
+        release_a.set()
+        assert _wait_for_signal(coord.status_changed), "status_changed timed out"
+
+        assert saved_volumes == [vol_a, vol_c]
+        reloaded = coord.capture_volume_repository.load()
+        assert np.allclose(reloaded.camera_array.cameras[0].rotation, vol_c.camera_array.cameras[0].rotation)
+        assert np.allclose(
+            reloaded.world_points.df[["x_coord", "y_coord", "z_coord"]],
+            vol_c.world_points.df[["x_coord", "y_coord", "z_coord"]],
+        )
+
+        # Now inject a non-PersistenceError failure with a pending update, then a lone failure.
+        vol_d = base.rotate("z", 40.0)
+        vol_e = base.rotate("z", 50.0)
+        fail_entered = threading.Event()
+        fail_release = threading.Event()
+        attempt = [0]
+
+        def failing_then_ok(cv):
+            attempt[0] += 1
+            if attempt[0] == 1:
+                fail_entered.set()
+                fail_release.wait(timeout=5.0)
+                raise RuntimeError("transient disk error")
+            if attempt[0] == 3:
+                raise RuntimeError("lone failure")
+            orig_save(cv)
+
+        monkeypatch.setattr(coord.capture_volume_repository, "save", failing_then_ok)
+
+        coord.update_capture_volume(vol_d)
+        assert fail_entered.wait(timeout=5.0)
+        coord.update_capture_volume(vol_e)
+        fail_release.set()
+        assert _wait_for_signal(coord.status_changed), "pending save after failure timed out"
+        reloaded_e = coord.capture_volume_repository.load()
+        assert np.allclose(reloaded_e.camera_array.cameras[0].rotation, vol_e.camera_array.cameras[0].rotation)
+
+        # Lone failure must still clear in-flight state so a later save runs.
+        coord.update_capture_volume(vol_d)
+        assert _wait_for_signal(coord.status_changed), "lone failure completion timed out"
+        coord.update_capture_volume(vol_a)
+        assert _wait_for_signal(coord.status_changed), "recovery save after lone failure timed out"
+        reloaded_a = coord.capture_volume_repository.load()
+        assert np.allclose(reloaded_a.camera_array.cameras[0].rotation, vol_a.camera_array.cameras[0].rotation)
+    finally:
+        coord.cleanup()
+
+
+def test_cleanup_waits_for_active_save_flushes_pending_and_ignores_late_signals(tmp_path: Path, qapp, monkeypatch):
+    """O6: cleanup() waits for an active save, flushes any pending update without overlap,
+    and ignores queued signals delivered after teardown."""
+    coord = WorkspaceCoordinator(tmp_path)
+    base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
+    coord.camera_repository.save(base.camera_array)
+    coord.load_camera_array()
+
+    vol_a = base.rotate("z", 12.0)
+    vol_b = base.rotate("z", 24.0)
+
+    entered_a = threading.Event()
+    release_a = threading.Event()
+    in_save = threading.Lock()
+    overlapped = [False]
+    save_count = [0]
+    orig_save = coord.capture_volume_repository.save
+
+    def non_overlapping_save(cv):
+        if not in_save.acquire(blocking=False):
+            overlapped[0] = True
+            in_save.acquire()
+        try:
+            save_count[0] += 1
+            if save_count[0] == 1:
+                entered_a.set()
+                release_a.wait(timeout=5.0)
+            orig_save(cv)
+        finally:
+            in_save.release()
+
+    monkeypatch.setattr(coord.capture_volume_repository, "save", non_overlapping_save)
+
+    coord.update_capture_volume(vol_a)
+    assert entered_a.wait(timeout=5.0)
+    coord.update_capture_volume(vol_b)
+
+    # Release save A shortly after cleanup() starts waiting on it.
+    timer = threading.Timer(0.05, release_a.set)
+    timer.start()
+    try:
+        coord.cleanup()
+    finally:
+        timer.join()
+
+    qapp.processEvents()
+    assert not overlapped[0]
+    assert save_count[0] == 2
+    assert coord.task_manager.active_task_count == 0
+    reloaded = coord.capture_volume_repository.load()
+    assert np.allclose(reloaded.camera_array.cameras[0].rotation, vol_b.camera_array.cameras[0].rotation)
+
+
+def test_presenter_and_signal_contracts_for_detection_rotation(tmp_path: Path, qapp, monkeypatch):
+    """O3/O4/§4.4: Signal split avoids ReconstructionPresenter rebuilds, ExtrinsicCalibrationPresenter
+    reads latest camera_array via provider, persist_intrinsic_calibration preserves rotation_count,
+    and persist_camera_rotation rolls back on save failure."""
+    from caliscope.core.calibrate_intrinsics import IntrinsicCalibrationOutput, IntrinsicCalibrationReport
+
+    coord = WorkspaceCoordinator(tmp_path)
+    try:
+        base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
+        coord.camera_repository.save(base.camera_array)
+        coord.capture_volume_repository.save(base)
+        _load_coordinator_workspace(coord)
+
+        recon_presenter = coord.create_reconstruction_presenter()
+        coord.camera_rotation_changed.connect(recon_presenter.update_camera_rotation)
+        coord.calibration_changed.connect(lambda: recon_presenter.refresh_camera_array(coord.camera_array))
+        recon_changed_spy = QSignalSpy(recon_presenter.camera_array_changed)
+
+        ext_presenter = coord.create_extrinsic_calibration_presenter()
+
+        # O3: Rotating updates ReconstructionPresenter without emitting camera_array_changed.
+        coord.persist_camera_rotation(0, 1)
+        assert recon_presenter._camera_array.cameras[0].rotation_count == 1
+        assert recon_changed_spy.count() == 0
+
+        # O4: After update_capture_volume replaces coord.camera_array, ExtrinsicCalibrationPresenter sees it.
+        rotated = base.rotate("z", 15.0)
+        coord.update_capture_volume(rotated)
+        assert _wait_for_signal(coord.status_changed)
+        assert ext_presenter._current_camera_array() is coord.camera_array
+        assert ext_presenter._current_camera_array().cameras[0].rotation_count == 1
+        assert recon_presenter._camera_array.cameras[0].rotation_count == 1
+
+        # §4.4: Stale intrinsic output with rotation_count=0 must not clobber workspace rotation_count=1.
+        stale_cam = _make_calibrated_camera(0, rotation_count=0, tx=-0.5)
+        report = IntrinsicCalibrationReport(
+            rmse=0.3,
+            frames_used=10,
+            coverage_fraction=0.5,
+            edge_coverage_fraction=0.3,
+            corner_coverage_fraction=0.3,
+            orientation_sufficient=True,
+            orientation_count=4,
+            selected_frames=(0,),
+        )
+        coord.persist_intrinsic_calibration(IntrinsicCalibrationOutput(camera=stale_cam, report=report))
+        assert coord.camera_array.cameras[0].rotation_count == 1
+        assert coord.camera_repository.load().cameras[0].rotation_count == 1
+
+        # §4.4: Failed save in persist_camera_rotation rolls back in-memory rotation_count so retry works.
+        orig_save = coord.camera_repository.save
+        monkeypatch.setattr(
+            coord.camera_repository,
+            "save",
+            lambda _arr: (_ for _ in ()).throw(ValueError("disk error")),
+        )
+        with pytest.raises(ValueError, match="disk error"):
+            coord.persist_camera_rotation(0, 3)
+        assert coord.camera_array.cameras[0].rotation_count == 1
+
+        monkeypatch.setattr(coord.camera_repository, "save", orig_save)
+        coord.persist_camera_rotation(0, 3)
+        assert coord.camera_array.cameras[0].rotation_count == 3
+        assert coord.camera_repository.load().cameras[0].rotation_count == 3
+
+        recon_presenter.cleanup()
+        ext_presenter.cleanup()
+    finally:
+        coord.cleanup()

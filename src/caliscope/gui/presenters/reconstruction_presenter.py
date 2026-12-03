@@ -882,6 +882,12 @@ class ReconstructionPresenter(QObject):
         self._dimension_check_notice = None
         self.cancel_reconstruction()
 
+    def update_camera_rotation(self, cam_id: int, rotation_count: int) -> None:
+        """Update a camera's detection rotation without rebuilding 3D visualization or re-probing video sizes."""
+        camera = self._camera_array.cameras.get(cam_id)
+        if camera is not None:
+            camera.rotation_count = rotation_count
+
     def refresh_camera_array(self, camera_array: CameraArray) -> None:
         """Update camera array after coordinate system change.
 

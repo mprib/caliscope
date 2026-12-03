@@ -20,10 +20,10 @@ class CameraData:
     """Single camera with calibration parameters.
 
     Calibration-relevant fields:
-        cam_id, size, matrix, distortions, rotation, translation, fisheye
+        cam_id, size, matrix, distortions, rotation, translation, fisheye, error, grid_count
 
     Workspace fields (ignore in scripting context):
-        rotation_count, exposure, grid_count, ignore
+        rotation_count, exposure, ignore
     """
 
     cam_id: int

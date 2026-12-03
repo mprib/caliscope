@@ -131,6 +131,18 @@ class TaskManager(QObject):
         logger.info(f"Cancelled {count} task(s)")
         return count
 
+    def wait_for_task(self, task_id: str, timeout_ms: int | None = None) -> bool:
+        """Wait for a tracked task thread to finish. None waits without timeout."""
+        entry = self._tasks.get(task_id)
+        if entry is None:
+            return True
+        _, thread = entry
+        if not thread.isRunning():
+            return True
+        if timeout_ms is None:
+            return thread.wait()
+        return thread.wait(timeout_ms)
+
     def shutdown(self, timeout_ms: int = 5000) -> None:
         """Cancel all tasks and wait for completion.
 

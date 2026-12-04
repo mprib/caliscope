@@ -135,7 +135,6 @@ class CalibrationQualityData:
     filter_summary: str | None
     camera_rows: list[CameraQualityRow]
     marker_rows: list[MarkerQualityRow]  # empty -> hide Markers tab
-    cameras: dict[int, CameraData]  # for LensModelDialog
     extrinsic_video_paths: dict[int, Path]  # for LensModelDialog
 
 
@@ -189,6 +188,7 @@ class ExtrinsicCalibrationPresenter(QObject):
     volumetric_accuracy_updated = Signal(object)  # VolumetricScaleReport
     coverage_updated = Signal(object, object)  # (coverage_matrix, cam_id_labels)
     capture_volume_changed = Signal(object)  # CaptureVolume
+    origin_options_changed = Signal(object)  # list[OriginOption]
     workflow_updated = Signal(object)  # CalibrationStepData
     view_model_updated = Signal(object)  # PlaybackViewModel
 
@@ -239,7 +239,6 @@ class ExtrinsicCalibrationPresenter(QObject):
         self._refine_intrinsics: bool = self.refine_intrinsics
         self._task_handle: TaskHandle | None = None
         self._filter_summary: str | None = None
-        self._latest_scale_report: VolumetricScaleReport | None = None
 
         # Pre-loaded image points for initial coverage display
         self._initial_image_points: ImagePoints | None = None
@@ -296,6 +295,12 @@ class ExtrinsicCalibrationPresenter(QObject):
     def capture_volume(self) -> CaptureVolume | None:
         """Current capture volume (None before calibration)."""
         return self._capture_volume
+
+    def current_cameras(self) -> dict[int, CameraData]:
+        """Return current calibrated cameras by cam_id, or empty dict if uncalibrated."""
+        if self._capture_volume is None:
+            return {}
+        return {cam.cam_id: cam for cam in self._capture_volume.camera_array.cameras.values()}
 
     @property
     def current_sync_index(self) -> int:
@@ -362,14 +367,12 @@ class ExtrinsicCalibrationPresenter(QObject):
             return
 
         # Clear existing state to allow re-calibration from CALIBRATED state
-        self._capture_volume = None
-        self._calibration_run = None
+        self._set_capture_volume(None)
         self._filter_summary = None
 
         # Clear persisted origin — the old transform is invalidated by recalibration
         if self._project_settings is not None:
-            self._project_settings.set_origin_object_id(None)
-            self._project_settings.set_origin_sync_index(None)
+            self._project_settings.set_origin(None, None)
 
         # Capture for closure - deepcopy camera_array since bootstrap mutates it
         image_points_path = self._image_points_path
@@ -406,6 +409,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         )
         self._task_manager.start_task(self._task_handle.task_id)
 
+        self.origin_options_changed.emit([])
         self._emit_state_changed()
         self._refresh_workflow_strip()
 
@@ -442,9 +446,9 @@ class ExtrinsicCalibrationPresenter(QObject):
         if self._capture_volume is None:
             return
 
-        original_count = len(self._capture_volume.image_points.df)
+        original_count = self._capture_volume.image_points.n_rows
         filtered = self._capture_volume.filter_by_percentile_error(percentile)
-        remaining_count = len(filtered.image_points.df)
+        remaining_count = filtered.image_points.n_rows
         remaining_pct = 100.0 * remaining_count / original_count if original_count > 0 else 0.0
         keep_percentile = 100 - percentile
         self._filter_summary = f"{remaining_pct:.0f}% remaining after {keep_percentile:.0f}th percentile filter"
@@ -460,9 +464,9 @@ class ExtrinsicCalibrationPresenter(QObject):
         if self._capture_volume is None:
             return
 
-        original_count = len(self._capture_volume.image_points.df)
+        original_count = self._capture_volume.image_points.n_rows
         filtered = self._capture_volume.filter_by_absolute_error(max_error_pixels)
-        remaining_count = len(filtered.image_points.df)
+        remaining_count = filtered.image_points.n_rows
         remaining_pct = 100.0 * remaining_count / original_count if original_count > 0 else 0.0
         self._filter_summary = f"{remaining_pct:.0f}% remaining after {max_error_pixels:.2f}px threshold filter"
         logger.info(f"Filtered to error < {max_error_pixels}px, {remaining_count} remaining")
@@ -516,7 +520,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         axis_typed: Literal["x", "y", "z"] = axis  # type: ignore[assignment]
         rotated = self._capture_volume.rotate(axis_typed, degrees)
         logger.info(f"Rotated coordinate frame {degrees}° around {axis}-axis")
-        self._update_capture_volume(rotated)
+        self._apply_frame_transform_result(rotated, origin_changed=False)
 
     def align_to_origin(self, object_id: int, sync_index: int | None) -> None:
         """Set world origin to a marker's position.
@@ -536,10 +540,9 @@ class ExtrinsicCalibrationPresenter(QObject):
         )
 
         if self._project_settings is not None:
-            self._project_settings.set_origin_object_id(object_id)
-            self._project_settings.set_origin_sync_index(sync_index)
+            self._project_settings.set_origin(object_id, sync_index)
 
-        self._update_capture_volume(aligned)
+        self._apply_frame_transform_result(aligned, origin_changed=True)
 
     def get_origin_options(self) -> list[OriginOption]:
         """Return available origin markers from the calibrated volume, static markers first."""
@@ -586,9 +589,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         """Check whether the given object has a triangulated world point at the given sync_index."""
         if self._capture_volume is None:
             return False
-        wp_df = self._capture_volume.world_points.df
-        mask = (wp_df["object_id"] == object_id) & (wp_df["sync_index"] == sync_index)
-        return bool(mask.any())
+        return self._capture_volume.world_points.has_object_at(object_id, sync_index)
 
     # -------------------------------------------------------------------------
     # View Control (Implemented in 4.3)
@@ -692,8 +693,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         """Handle successful full calibration completion."""
         capture_volume = run.capture_volume
 
-        self._calibration_run = run
-        self._capture_volume = capture_volume
+        self._set_capture_volume(capture_volume, run=run)
         self._task_handle = None
 
         sync_indices = capture_volume.unique_sync_indices
@@ -710,6 +710,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         self._refresh_quality_panel()
         self._refresh_coverage()
         self._refresh_view_model()
+        self.origin_options_changed.emit(self.get_origin_options())
         self._refresh_volumetric_accuracy()
         self._refresh_workflow_strip()
         self.capture_volume_changed.emit(capture_volume)
@@ -717,11 +718,8 @@ class ExtrinsicCalibrationPresenter(QObject):
 
     def _on_reoptimization_completed(self, capture_volume: CaptureVolume) -> None:
         """Handle successful filter re-optimization completion."""
-        self._capture_volume = capture_volume
+        self._set_capture_volume(capture_volume)
         self._task_handle = None
-
-        if self._calibration_run is not None:
-            self._calibration_run = refresh_run(self._calibration_run, capture_volume)
 
         # Same ordering rationale as _on_calibration_completed: announce before
         # the blocking refreshes, reveal the result state after them.
@@ -731,6 +729,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         self._refresh_quality_panel()
         self._refresh_coverage()
         self._refresh_view_model()
+        self.origin_options_changed.emit(self.get_origin_options())
         self._refresh_volumetric_accuracy()
         self._refresh_workflow_strip()
         self.capture_volume_changed.emit(capture_volume)
@@ -889,8 +888,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         status = cv.optimization_status
         run = self._calibration_run
 
-        scale_report = cv.compute_volumetric_scale_accuracy()
-        self._latest_scale_report = scale_report
+        scale_report = cv.volumetric_scale_report
 
         depth_ratios = compute_depth_ratios(cv)
         camera_rows = self._build_camera_rows(cv, depth_ratios)
@@ -900,7 +898,6 @@ class ExtrinsicCalibrationPresenter(QObject):
         moving_pct, static_pct = scale_report.split_relative_rmse_pct
         has_pairs = len(scale_report.frame_errors) > 0
 
-        cameras = {cam.cam_id: cam for cam in cv.camera_array.cameras.values()}
         extrinsic_video_paths = self._video_paths_provider() if self._video_paths_provider is not None else {}
 
         quality_data = CalibrationQualityData(
@@ -917,7 +914,6 @@ class ExtrinsicCalibrationPresenter(QObject):
             filter_summary=self._filter_summary,
             camera_rows=camera_rows,
             marker_rows=marker_rows,
-            cameras=cameras,
             extrinsic_video_paths=extrinsic_video_paths,
         )
 
@@ -927,7 +923,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         """Build and emit workflow step data for the extract/calibrate/origin strip."""
         # Extract step
         if self._initial_image_points is not None:
-            n_obs = len(self._initial_image_points.df)
+            n_obs = self._initial_image_points.n_rows
             extract = (StepStatus.COMPLETE, f"{n_obs:,} observations")
         else:
             extract = (StepStatus.NOT_STARTED, "run extraction on the Multi-Camera tab")
@@ -977,18 +973,11 @@ class ExtrinsicCalibrationPresenter(QObject):
         self.view_model_updated.emit(view_model)
 
     def _refresh_volumetric_accuracy(self) -> None:
-        """Emit volumetric scale accuracy across all valid frames.
-
-        Reuses the report computed by the preceding _refresh_quality_panel() call
-        (self._latest_scale_report) to avoid recomputing it. Falls back to computing
-        it directly if called without a preceding quality refresh.
-        """
+        """Emit volumetric scale accuracy across all valid frames."""
         if self._capture_volume is None:
             return
 
-        report = self._latest_scale_report
-        if report is None:
-            report = self._capture_volume.compute_volumetric_scale_accuracy()
+        report = self._capture_volume.volumetric_scale_report
         if report.n_frames_sampled > 0:
             logger.info(
                 f"Volumetric scale accuracy: pooled RMSE={report.pooled_rmse_mm:.2f}mm, "
@@ -1058,6 +1047,7 @@ class ExtrinsicCalibrationPresenter(QObject):
             self._refresh_quality_panel()
             self._refresh_coverage()  # Use capture volume's coverage (may differ after filtering)
             self._refresh_view_model()
+            self.origin_options_changed.emit(self.get_origin_options())
             self._refresh_volumetric_accuracy()
 
         self._refresh_workflow_strip()
@@ -1150,24 +1140,42 @@ class ExtrinsicCalibrationPresenter(QObject):
         self._emit_state_changed()
         self._refresh_workflow_strip()
 
-    def _update_capture_volume(self, capture_volume: CaptureVolume) -> None:
-        """Update internal capture volume and emit signals.
+    def _set_capture_volume(
+        self,
+        cv: CaptureVolume | None,
+        *,
+        run: CalibrationRun | None = None,
+    ) -> None:
+        """Update _capture_volume and keep _calibration_run synchronized."""
+        self._capture_volume = cv
+        if cv is None:
+            self._calibration_run = None
+        elif run is not None:
+            self._calibration_run = run
+        elif self._calibration_run is not None:
+            # Repoints run.capture_volume to the new volume; intrinsic estimates are unchanged.
+            self._calibration_run = refresh_run(self._calibration_run, cv)
 
-        Called after synchronous capture-volume-modifying operations (rotate, align).
-        These operations don't change the optimization status, just transform
-        the coordinate frame.
+    def _apply_frame_transform_result(
+        self,
+        capture_volume: CaptureVolume,
+        *,
+        origin_changed: bool,
+    ) -> None:
+        """Apply a coordinate-frame transform result, skipping unchanged quality refreshes."""
+        prev = self._capture_volume
+        self._set_capture_volume(capture_volume)
 
-        Args:
-            capture_volume: New CaptureVolume after transformation
-        """
-        self._capture_volume = capture_volume
+        metrics_changed = (
+            prev is None
+            or capture_volume.reprojection_report is not prev.reprojection_report
+            or capture_volume.volumetric_scale_report is not prev.volumetric_scale_report
+        )
+        if metrics_changed:
+            self._refresh_quality_panel()
+            self._refresh_volumetric_accuracy()
 
-        if self._calibration_run is not None:
-            self._calibration_run = refresh_run(self._calibration_run, capture_volume)
-
-        self._emit_state_changed()
-        self._refresh_quality_panel()
         self._refresh_view_model()
-        self._refresh_volumetric_accuracy()
-        self._refresh_workflow_strip()
+        if origin_changed or metrics_changed:
+            self._refresh_workflow_strip()
         self.capture_volume_changed.emit(capture_volume)

@@ -60,8 +60,8 @@ class ProjectSettingsRepository:
         except persistence.PersistenceError as e:
             raise ValueError(f"Failed to save project settings: {e}") from e
 
-    def _update_key(self, key: str, value: Any) -> None:
-        """Reload current TOML from disk before merging a single key update.
+    def _update_keys(self, updates: dict[str, Any]) -> None:
+        """Reload current TOML from disk before merging key updates.
 
         Prevents stale in-memory cache from clobbering hand-edited keys in
         project_settings.toml (such as [inputs]).
@@ -70,11 +70,16 @@ class ProjectSettingsRepository:
             current = persistence.load_project_settings(self.path)
         except persistence.PersistenceError:
             current = copy.deepcopy(self._cache)
-        if value is None:
-            current.pop(key, None)
-        else:
-            current[key] = value
+        for key, value in updates.items():
+            if value is None:
+                current.pop(key, None)
+            else:
+                current[key] = value
         self.save(current)
+
+    def _update_key(self, key: str, value: Any) -> None:
+        """Reload current TOML from disk before merging a single key update."""
+        self._update_keys({key: value})
 
     def get_input_paths(self, workspace_dir: Path) -> InputPaths:
         """Parse and return immutable InputPaths from the [inputs] section."""
@@ -165,3 +170,7 @@ class ProjectSettingsRepository:
     def set_origin_sync_index(self, sync_index: int | None) -> None:
         """Update origin frame's sync index and persist immediately. None removes the setting."""
         self._update_key("origin_sync_index", sync_index)
+
+    def set_origin(self, object_id: int | None, sync_index: int | None) -> None:
+        """Update origin marker id and sync index in a single read-write."""
+        self._update_keys({"origin_object_id": object_id, "origin_sync_index": sync_index})

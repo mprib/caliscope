@@ -605,3 +605,91 @@ class TestCleanup:
         presenter.cancel_reconstruction()
 
         assert fake_task_manager.cancel_requested(handle)
+
+
+class TestRefreshCameraArray:
+    def test_same_size_extrinsic_update_skips_dimension_reprobe(
+        self, presenter, fake_task_manager, finish_check, camera_array
+    ):
+        """Rotating/aligning cameras without changing image sizes does not spawn a PyAV re-probe."""
+        presenter.select_recording("recording_1")
+        finish_check()
+        before_count = len(fake_task_manager.handles(DIMENSION_CHECK))
+
+        rotated = copy.deepcopy(camera_array)
+        for cam in rotated.cameras.values():
+            if cam.translation is not None:
+                cam.translation = cam.translation + np.array([1.0, 0.0, 0.0])
+
+        changed_emitted = []
+        presenter.camera_array_changed.connect(lambda: changed_emitted.append(True))
+
+        presenter.refresh_camera_array(rotated)
+
+        assert len(fake_task_manager.handles(DIMENSION_CHECK)) == before_count
+        assert changed_emitted == [True]
+
+    def test_different_size_camera_update_triggers_dimension_reprobe(
+        self, presenter, fake_task_manager, finish_check, camera_array
+    ):
+        """When expected camera dimensions change, refresh_camera_array invalidates and re-probes."""
+        presenter.select_recording("recording_1")
+        finish_check()
+        before_count = len(fake_task_manager.handles(DIMENSION_CHECK))
+
+        resized = copy.deepcopy(camera_array)
+        first_cam = next(iter(resized.cameras.values()))
+        first_cam.size = (first_cam.size[0] + 16, first_cam.size[1])
+
+        presenter.refresh_camera_array(resized)
+
+        assert len(fake_task_manager.handles(DIMENSION_CHECK)) == before_count + 1
+
+    def test_same_size_update_still_cancels_active_process_preflight(
+        self, presenter, fake_task_manager, finish_check, camera_array, registered_tracker, qapp
+    ):
+        """An active Process preflight holds a stale camera snapshot and must be cancelled on extrinsic change."""
+        presenter.select_recording("recording_1")
+        presenter.select_tracker(registered_tracker)
+        finish_check()
+
+        presenter.start_reconstruction()
+        process_check = fake_task_manager.handles(DIMENSION_CHECK)[-1]
+
+        rotated = copy.deepcopy(camera_array)
+        presenter.refresh_camera_array(rotated)
+        assert fake_task_manager.cancel_requested(process_check)
+
+        fake_task_manager.complete(process_check, _compatible_dimensions(camera_array))
+        qapp.processEvents()
+        assert fake_task_manager.handles("reconstruction") == []
+        assert presenter.dimension_check_notice == RESTART_NOTICE
+
+    def test_same_size_update_still_cancels_pending_process_preflight_behind_selection(
+        self, presenter, fake_task_manager, finish_check, camera_array, registered_tracker, qapp
+    ):
+        """A pending Process preflight queued behind a running Selection check must also be invalidated."""
+        from caliscope.gui.presenters.reconstruction_presenter import _DimensionCheckPurpose
+
+        presenter.select_recording("recording_1")
+        presenter.select_tracker(registered_tracker)
+        finish_check()
+
+        # Start an active SELECTION check while the previous assessment is still compatible,
+        # then queue a PROCESS preflight behind it via start_reconstruction().
+        presenter._request_dimension_check(_DimensionCheckPurpose.SELECTION)
+        selection_check = fake_task_manager.handles(DIMENSION_CHECK)[-1]
+
+        presenter.start_reconstruction()
+        assert presenter._pending_dimension_request is not None
+        assert presenter._has_process_dimension_request() is True
+
+        rotated = copy.deepcopy(camera_array)
+        presenter.refresh_camera_array(rotated)
+
+        assert presenter._has_process_dimension_request() is False
+        assert presenter.dimension_check_notice == RESTART_NOTICE
+        # Completing the stale selection check does not launch reconstruction
+        fake_task_manager.complete(selection_check, _compatible_dimensions(camera_array))
+        qapp.processEvents()
+        assert fake_task_manager.handles("reconstruction") == []

@@ -366,6 +366,11 @@ class ImagePoints:
     def df(self) -> pd.DataFrame:
         return self._df.copy()
 
+    @property
+    def n_rows(self) -> int:
+        """Number of image point rows without copying the DataFrame."""
+        return len(self._df)
+
     def __init__(self, df: pd.DataFrame):
         # Ensure optional columns exist even if not in source data
         df = df.copy()  # Don't modify the original DataFrame
@@ -702,14 +707,13 @@ class WorldPoints:
         validated = _validate_dataframe(self._df.copy(), WORLD_POINT_COLUMNS, "WorldPoints")
         object.__setattr__(self, "_df", validated)
 
-        # Warn about duplicate keys that could cause incorrect results
+        # Enforce unique keys so downstream joins and indexing stay strictly 1-to-1
         key_cols = ["sync_index", "object_id", "keypoint_id"]
         dupes = self._df.duplicated(subset=key_cols)
         if dupes.any():
             n = int(dupes.sum())
-            logger.warning(
-                f"WorldPoints contains {n} duplicate ({', '.join(key_cols)}) rows. "
-                f"Duplicates may cause incorrect results."
+            raise ValueError(
+                f"WorldPoints contains {n} duplicate ({', '.join(key_cols)}) rows; world point keys must be unique."
             )
 
         # calculate start and stop index, excluding static points (sentinel sync_index)
@@ -727,6 +731,16 @@ class WorldPoints:
     def df(self) -> pd.DataFrame:
         """Return a copy of the underlying DataFrame to maintain immutability."""
         return self._df.copy()
+
+    @property
+    def n_rows(self) -> int:
+        """Number of world point rows without copying the DataFrame."""
+        return len(self._df)
+
+    def has_object_at(self, object_id: int, sync_index: int) -> bool:
+        """Check whether any world point exists for (object_id, sync_index) without copying."""
+        mask = (self._df["object_id"] == object_id) & (self._df["sync_index"] == sync_index)
+        return bool(mask.any())
 
     @property
     def points(self) -> NDArray:

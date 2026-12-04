@@ -125,3 +125,126 @@ def test_calibration_failure_reaches_view_and_allows_retry(qapp, fake_task_manag
 
     assert errors == ["ValueError: not enough overlap"]
     assert presenter.state == ExtrinsicCalibrationState.NEEDS_CALIBRATION
+
+
+def _make_synthetic_capture_volume():
+    from caliscope.core.capture_volume import CaptureVolume
+    from caliscope.synthetic import IDEAL, CalibrationObject, CameraSynthesizer, SyntheticScene, Trajectory
+
+    scene = SyntheticScene.single(
+        camera_array=CameraSynthesizer().add_ring(n=3, radius=2.0, height=0.5, lens=IDEAL).build(),
+        calibration_object=CalibrationObject.planar_grid(rows=3, cols=4, spacing=0.05),
+        trajectory=Trajectory.orbital(n_frames=5, radius=0.2, arc_extent_deg=90.0, tumble_rate=1.0),
+        pixel_noise_sigma=0.2,
+    )
+    return CaptureVolume(
+        camera_array=scene.camera_array,
+        image_points=scene.image_points_noisy,
+        world_points=scene.world_points,
+    )
+
+
+def test_rotate_and_align_skip_quality_refresh_and_use_atomic_set_origin(qapp, tmp_path, monkeypatch):
+    """Rigid transforms skip quality/scale recompute, emit view_model & capture_volume, and write origin once."""
+    from caliscope import persistence
+    from caliscope.core.scale_cues import CameraDistance
+    from caliscope.repositories.project_settings_repository import ProjectSettingsRepository
+
+    cv = _make_synthetic_capture_volume()
+    settings_repo = ProjectSettingsRepository(tmp_path / "project_settings.toml")
+    presenter = ExtrinsicCalibrationPresenter(
+        task_manager=MagicMock(),
+        camera_array=cv.camera_array,
+        image_points_path=tmp_path / "image_points.csv",
+        existing_capture_volume=cv,
+        project_settings=settings_repo,
+    )
+
+    events: list[str] = []
+    presenter.quality_updated.connect(lambda _: events.append("quality"))
+    presenter.volumetric_accuracy_updated.connect(lambda _: events.append("scale"))
+    presenter.view_model_updated.connect(lambda _: events.append("view_model"))
+    presenter.origin_options_changed.connect(lambda _: events.append("origin_options"))
+    presenter.workflow_updated.connect(lambda _: events.append("workflow"))
+    presenter.capture_volume_changed.connect(lambda _: events.append("cv"))
+
+    # Initial emit populates origin_options AFTER view_model_updated
+    presenter.emit_initial_state()
+    assert events.index("view_model") < events.index("origin_options")
+    assert set(presenter.current_cameras().keys()) == set(cv.camera_array.cameras.keys())
+
+    # Rotate: skips quality, scale, workflow, and origin_options
+    events.clear()
+    presenter.rotate("z", 90.0)
+    assert events == ["view_model", "cv"]
+
+    # Align to origin: skips quality & scale, updates workflow, writes project_settings.toml once
+    save_calls = 0
+    real_save = persistence.save_project_settings
+
+    def counting_save(settings, path):
+        nonlocal save_calls
+        save_calls += 1
+        return real_save(settings, path)
+
+    monkeypatch.setattr(persistence, "save_project_settings", counting_save)
+
+    events.clear()
+    first_sync = int(cv.unique_sync_indices[0])
+    assert presenter.is_object_visible_at(0, first_sync) is True
+    assert presenter.is_object_visible_at(0, 999999) is False
+    presenter.align_to_origin(0, first_sync)
+    assert events == ["view_model", "workflow", "cv"]
+    assert save_calls == 1
+    assert settings_repo.get_origin_object_id() == 0
+    assert settings_repo.get_origin_sync_index() == first_sync
+
+    # Non-rigid transform (scaled) changes volumetric_scale_report identity -> refreshes quality & scale
+    events.clear()
+    cam_ids = sorted(cv.camera_array.posed_cameras.keys())
+    scaled = presenter.capture_volume.scaled(CameraDistance(cam_a=cam_ids[0], cam_b=cam_ids[1], meters=5.0))  # type: ignore[union-attr]
+    presenter._apply_frame_transform_result(scaled, origin_changed=False)
+    assert "quality" in events
+    assert "scale" in events
+    assert "workflow" in events
+    assert "view_model" in events
+    assert "cv" in events
+
+
+def test_run_calibration_clears_origin_in_one_write_and_emits_empty_origin_options(
+    qapp, tmp_path, fake_task_manager, monkeypatch
+):
+    """Starting recalibration clears persisted origin with a single TOML write and emits empty origin options."""
+    from caliscope import persistence
+    from caliscope.repositories.project_settings_repository import ProjectSettingsRepository
+
+    cv = _make_synthetic_capture_volume()
+    settings_repo = ProjectSettingsRepository(tmp_path / "project_settings.toml")
+    settings_repo.set_origin(0, 1)
+
+    save_calls = 0
+    real_save = persistence.save_project_settings
+
+    def counting_save(settings, path):
+        nonlocal save_calls
+        save_calls += 1
+        return real_save(settings, path)
+
+    monkeypatch.setattr(persistence, "save_project_settings", counting_save)
+
+    presenter = ExtrinsicCalibrationPresenter(
+        task_manager=fake_task_manager,
+        camera_array=cv.camera_array,
+        image_points_path=tmp_path / "image_points.csv",
+        existing_capture_volume=cv,
+        project_settings=settings_repo,
+    )
+    origin_emissions: list[list] = []
+    presenter.origin_options_changed.connect(origin_emissions.append)
+
+    presenter.run_calibration()
+    assert save_calls == 1
+    assert settings_repo.get_origin_object_id() is None
+    assert settings_repo.get_origin_sync_index() is None
+    assert origin_emissions == [[]]
+    assert presenter.current_cameras() == {}

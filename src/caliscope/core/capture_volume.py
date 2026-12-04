@@ -30,7 +30,7 @@ from caliscope.core.alignment import (
     SimilarityTransform,
 )
 from caliscope.core.scale_accuracy import (
-    compute_frame_scale_error,
+    _batch_frame_scale_errors,
     FrameScaleError,
     VolumetricScaleReport,
 )
@@ -67,6 +67,13 @@ _SCIPY_STATUS_REASONS: dict[int, str] = {
 }
 
 
+# Cached reports on CaptureVolume that are invariant under world-frame transforms
+_SIMILARITY_INVARIANT_REPORTS = ("reprojection_report",)
+_RIGID_INVARIANT_REPORTS = ("volumetric_scale_report",)
+# Bounds temporary (B, n_pairs, 3) float64 buffers to ~1.5 MB per chunk in volumetric_scale_report
+_MAX_BATCH_PAIRS = 65_536
+
+
 @dataclass(frozen=True)
 class CaptureVolume:
     camera_array: CameraArray
@@ -85,13 +92,15 @@ class CaptureVolume:
 
     def __post_init__(self):
         """Compute mapping and validate geometry."""
-        object.__setattr__(self, "img_to_obj_map", self._compute_img_to_obj_map())
+        img_to_obj_map = self._compute_img_to_obj_map()
+        img_to_obj_map.setflags(write=False)
+        object.__setattr__(self, "img_to_obj_map", img_to_obj_map)
         self._validate_geometry()
 
     def _validate_geometry(self):
         """Ensure data counts make geometric sense."""
-        n_img = len(self.image_points.df)
-        n_world = len(self.world_points.df)
+        n_img = self.image_points.n_rows
+        n_world = self.world_points.n_rows
         n_cams = len(self.camera_array.posed_cameras)
 
         if n_img == 0:
@@ -118,21 +127,34 @@ class CaptureVolume:
 
     def _compute_img_to_obj_map(self) -> np.ndarray:
         """Map each image observation to its world point index. Returns -1 for unmatched."""
-        world_df = self.world_points.df.reset_index().rename(columns={"index": "world_idx"})
-        mapping = world_df.set_index(["sync_index", "object_id", "keypoint_id"])["world_idx"].to_dict()
-
+        world_df = self.world_points.df
+        img_df = self.image_points.df
         static_ids = self.constraints.static_object_ids if self.constraints else frozenset()
 
-        img_df = self.image_points.df
-        keys = []
-        for sync_idx, obj_id, kp_id in zip(img_df["sync_index"], img_df["object_id"], img_df["keypoint_id"]):
-            if int(obj_id) in static_ids:
-                keys.append((STATIC_SYNC_INDEX, int(obj_id), int(kp_id)))
-            else:
-                keys.append((int(sync_idx), int(obj_id), int(kp_id)))
-        img_to_obj_map = np.array([mapping.get(key, -1) for key in keys], dtype=np.int32)
+        img_sync = img_df["sync_index"].to_numpy(dtype=np.int64)
+        if static_ids:
+            is_static = img_df["object_id"].isin(list(static_ids)).to_numpy()
+            img_sync = np.where(is_static, STATIC_SYNC_INDEX, img_sync)
 
-        n_unmatched = np.sum(img_to_obj_map == -1)
+        left = pd.DataFrame(
+            {
+                "sync_index": img_sync,
+                "object_id": img_df["object_id"].to_numpy(dtype=np.int64),
+                "keypoint_id": img_df["keypoint_id"].to_numpy(dtype=np.int64),
+            }
+        )
+        world_keys = pd.DataFrame(
+            {
+                "sync_index": world_df["sync_index"].to_numpy(dtype=np.int64),
+                "object_id": world_df["object_id"].to_numpy(dtype=np.int64),
+                "keypoint_id": world_df["keypoint_id"].to_numpy(dtype=np.int64),
+                "world_idx": np.arange(len(world_df), dtype=np.int32),
+            }
+        )
+        merged = left.merge(world_keys, on=["sync_index", "object_id", "keypoint_id"], how="left", sort=False)
+        img_to_obj_map = merged["world_idx"].fillna(-1).to_numpy(dtype=np.int32)
+
+        n_unmatched = int(np.sum(img_to_obj_map == -1))
         if n_unmatched > 0:
             logger.info(f"{n_unmatched} of {len(img_to_obj_map)} image observations have no world point")
 
@@ -759,83 +781,153 @@ class CaptureVolume:
 
         return self._filter_by_reprojection_thresholds(thresholds, min_per_camera)
 
-    def compute_volumetric_scale_accuracy(self) -> VolumetricScaleReport:
+    @cached_property
+    def volumetric_scale_report(self) -> VolumetricScaleReport:
         """Compute per-marker, per-frame scale accuracy across the capture volume.
 
         Groups by (sync_index, object_id) so each marker's pairwise distances
         are compared against its own local-frame geometry. Cross-marker distances
         are never computed (each marker's obj_loc is in its own coordinate frame).
 
-        Returns:
-            VolumetricScaleReport containing per-frame-per-object errors and aggregate metrics.
-            Returns empty report if no valid frames exist (normal pre-alignment state).
+        Cached automatically since capture volume data is immutable.
         """
         img_df = self.image_points.df
         world_df = self.world_points.df
-
-        obj_loc_cols = ["obj_loc_x", "obj_loc_y", "obj_loc_z"]
-        if not all(col in img_df.columns for col in obj_loc_cols):
-            return VolumetricScaleReport.empty()
-
-        obj_loc_mask = ~img_df[["obj_loc_x", "obj_loc_y"]].isna().any(axis=1)
-        img_with_obj = img_df[obj_loc_mask]
-
-        if img_with_obj.empty:
-            return VolumetricScaleReport.empty()
-
         static_ids = self.constraints.static_object_ids if self.constraints else frozenset()
+        empty_report = VolumetricScaleReport(frame_errors=(), static_object_ids=static_ids)
 
-        frame_errors: list[FrameScaleError] = []
+        img_with_obj = img_df[~img_df[["obj_loc_x", "obj_loc_y"]].isna().any(axis=1)]
+        if img_with_obj.empty:
+            return empty_report
 
-        for (sync_index_raw, object_id_raw), img_group in img_with_obj.groupby(["sync_index", "object_id"]):
-            sync_index = int(sync_index_raw)  # type: ignore[arg-type]
-            object_id = int(object_id_raw)  # type: ignore[arg-type]
+        cam_counts = img_with_obj.groupby(["sync_index", "object_id"], sort=False)["cam_id"].nunique().to_dict()
 
-            # Static markers: world points live at STATIC_SYNC_INDEX
-            world_si = STATIC_SYNC_INDEX if object_id in static_ids else sync_index
-            world_subset = world_df[(world_df["sync_index"] == world_si) & (world_df["object_id"] == object_id)]
+        obj_pts = img_with_obj[
+            ["sync_index", "object_id", "keypoint_id", "obj_loc_x", "obj_loc_y", "obj_loc_z"]
+        ].drop_duplicates(subset=["sync_index", "object_id", "keypoint_id"], keep="first")
 
-            if world_subset.empty:
-                continue
+        if static_ids:
+            world_si = np.where(
+                obj_pts["object_id"].isin(list(static_ids)).to_numpy(),
+                STATIC_SYNC_INDEX,
+                obj_pts["sync_index"].to_numpy(dtype=np.int64),
+            )
+        else:
+            world_si = obj_pts["sync_index"].to_numpy(dtype=np.int64)
+        obj_pts = obj_pts.assign(_world_si=world_si)
 
-            obj_points_df = img_group[
-                ["object_id", "keypoint_id", "obj_loc_x", "obj_loc_y", "obj_loc_z"]
-            ].drop_duplicates(subset=["object_id", "keypoint_id"])
+        world_lookup = (
+            world_df[["sync_index", "object_id", "keypoint_id", "x_coord", "y_coord", "z_coord"]]
+            .assign(_world_row=np.arange(len(world_df), dtype=np.int64))
+            .rename(columns={"sync_index": "_world_si"})
+        )
+        merged = world_lookup.merge(obj_pts, on=["_world_si", "object_id", "keypoint_id"], how="inner")
+        if merged.empty:
+            return empty_report
 
-            merged = world_subset.merge(obj_points_df, on=["object_id", "keypoint_id"], how="inner")
+        merged = merged.sort_values(["sync_index", "object_id", "_world_row"], kind="mergesort")
 
-            if merged["obj_loc_z"].isna().all():
-                merged = merged.copy()
-                merged["obj_loc_z"] = 0.0
+        sync_arr = merged["sync_index"].to_numpy(dtype=np.int64)
+        obj_arr = merged["object_id"].to_numpy(dtype=np.int64)
+        w_xyz = merged[["x_coord", "y_coord", "z_coord"]].to_numpy(dtype=np.float64, na_value=np.nan)
+        o_xyz = merged[["obj_loc_x", "obj_loc_y", "obj_loc_z"]].to_numpy(dtype=np.float64, na_value=np.nan)
 
-            valid_mask = ~merged[["obj_loc_x", "obj_loc_y", "obj_loc_z"]].isna().any(axis=1)
-            merged = merged[valid_mask]
+        change = np.flatnonzero((sync_arr[1:] != sync_arr[:-1]) | (obj_arr[1:] != obj_arr[:-1])) + 1
+        starts = np.concatenate(([0], change))
+        ends = np.concatenate((change, [len(sync_arr)]))
+        counts = ends - starts
+        n_groups = len(starts)
+        group_ids = np.repeat(np.arange(n_groups, dtype=np.intp), counts)
 
-            if len(merged) < 3:
-                continue
+        has_non_nan_z = np.zeros(n_groups, dtype=bool)
+        np.logical_or.at(has_non_nan_z, group_ids, ~np.isnan(o_xyz[:, 2]))
+        all_nan_z_rows = ~has_non_nan_z[group_ids]
+        if all_nan_z_rows.any():
+            o_xyz = o_xyz.copy()
+            o_xyz[all_nan_z_rows, 2] = 0.0
 
-            n_cameras_contributing = int(img_group["cam_id"].nunique())
+        valid_row = ~np.isnan(o_xyz).any(axis=1)
+        if not valid_row.all():
+            sync_arr = sync_arr[valid_row]
+            obj_arr = obj_arr[valid_row]
+            w_xyz = w_xyz[valid_row]
+            o_xyz = o_xyz[valid_row]
+            group_ids = group_ids[valid_row]
+            if len(sync_arr) == 0:
+                return empty_report
+            change = np.flatnonzero(group_ids[1:] != group_ids[:-1]) + 1
+            starts = np.concatenate(([0], change))
+            ends = np.concatenate((change, [len(sync_arr)]))
+            counts = ends - starts
 
-            world_points = merged[["x_coord", "y_coord", "z_coord"]].to_numpy()
-            object_points = merged[["obj_loc_x", "obj_loc_y", "obj_loc_z"]].to_numpy()
+        keep = counts >= 3
+        if not keep.any():
+            return empty_report
+        starts = starts[keep]
+        ends = ends[keep]
+        counts = counts[keep]
 
-            try:
-                frame_error = compute_frame_scale_error(
-                    world_points=world_points,
-                    object_points=object_points,
-                    sync_index=sync_index,
-                    object_id=object_id,
-                    n_cameras_contributing=n_cameras_contributing,
+        results: list[FrameScaleError | None] = [None] * len(starts)
+        for n_val in np.unique(counts):
+            n_int = int(n_val)
+            g_idx = np.flatnonzero(counts == n_int)
+            n_pairs_est = n_int * (n_int - 1) // 2
+            chunk_size = max(1, _MAX_BATCH_PAIRS // n_pairs_est)
+            offsets = np.arange(n_int, dtype=np.intp)
+            for chunk_start in range(0, len(g_idx), chunk_size):
+                sub = g_idx[chunk_start : chunk_start + chunk_size]
+                row_idx = starts[sub, None] + offsets[None, :]
+                rmse_mm, mean_signed_mm, max_err_mm, sse, sse_rel, n_pairs = _batch_frame_scale_errors(
+                    w_xyz[row_idx], o_xyz[row_idx]
                 )
-                frame_errors.append(frame_error)
-            except ValueError as e:
-                logger.debug(f"Skipping sync_index {sync_index} object_id {object_id}: {e}")
-                continue
+                for k, gi in enumerate(sub):
+                    si = int(sync_arr[starts[gi]])
+                    oid = int(obj_arr[starts[gi]])
+                    results[int(gi)] = FrameScaleError(
+                        sync_index=si,
+                        object_id=oid,
+                        distance_rmse_mm=float(rmse_mm[k]),
+                        distance_mean_signed_error_mm=float(mean_signed_mm[k]),
+                        distance_max_error_mm=float(max_err_mm[k]),
+                        n_corners=n_int,
+                        n_distance_pairs=n_pairs,
+                        n_cameras_contributing=int(cam_counts[(si, oid)]),
+                        sum_squared_errors_m2=float(sse[k]),
+                        sum_squared_relative_errors=float(sse_rel[k]),
+                    )
 
         return VolumetricScaleReport(
-            frame_errors=tuple(frame_errors),
-            static_object_ids=self.constraints.static_object_ids if self.constraints else frozenset(),
+            frame_errors=tuple(fe for fe in results if fe is not None),
+            static_object_ids=static_ids,
         )
+
+    def compute_volumetric_scale_accuracy(self) -> VolumetricScaleReport:
+        """Return cached volumetric scale accuracy report."""
+        return self.volumetric_scale_report
+
+    def _apply_frame_transform(self, transform: SimilarityTransform) -> CaptureVolume:
+        """Apply a world-frame similarity transform and carry invariant cached reports.
+
+        Preserves object identity for cached reports that are invariant under the
+        transform: reprojection_report for any similarity transform, and
+        volumetric_scale_report when transform.scale == 1.0 (rigid SE(3)).
+        """
+        new_camera_array, new_world_points = apply_similarity_transform(self.camera_array, self.world_points, transform)
+        transformed = CaptureVolume(
+            camera_array=new_camera_array,
+            image_points=self.image_points,
+            world_points=new_world_points,
+            constraints=self.constraints,
+            _optimization_status=self._optimization_status,
+        )
+        for attr in _SIMILARITY_INVARIANT_REPORTS:
+            if attr in self.__dict__:
+                object.__setattr__(transformed, attr, self.__dict__[attr])
+        if transform.scale == 1.0:
+            for attr in _RIGID_INVARIANT_REPORTS:
+                if attr in self.__dict__:
+                    object.__setattr__(transformed, attr, self.__dict__[attr])
+        return transformed
 
     def align_to_object(
         self,
@@ -927,15 +1019,7 @@ class CaptureVolume:
             f"translation={transform.translation}, rotation_det={np.linalg.det(transform.rotation):.6f}"
         )
 
-        new_camera_array, new_world_points = apply_similarity_transform(self.camera_array, self.world_points, transform)
-
-        return CaptureVolume(
-            camera_array=new_camera_array,
-            image_points=self.image_points,
-            world_points=new_world_points,
-            constraints=self.constraints,
-            _optimization_status=self._optimization_status,
-        )
+        return self._apply_frame_transform(transform)
 
     @property
     def unique_sync_indices(self) -> np.ndarray:
@@ -1004,15 +1088,7 @@ class CaptureVolume:
             scale=1.0,
         )
 
-        new_camera_array, new_world_points = apply_similarity_transform(self.camera_array, self.world_points, transform)
-
-        return CaptureVolume(
-            camera_array=new_camera_array,
-            image_points=self.image_points,
-            world_points=new_world_points,
-            constraints=self.constraints,
-            _optimization_status=self._optimization_status,
-        )
+        return self._apply_frame_transform(transform)
 
     def translate(self, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> "CaptureVolume":
         """Shift the coordinate system by a fixed offset in meters.
@@ -1040,15 +1116,7 @@ class CaptureVolume:
             scale=1.0,
         )
 
-        new_camera_array, new_world_points = apply_similarity_transform(self.camera_array, self.world_points, transform)
-
-        return CaptureVolume(
-            camera_array=new_camera_array,
-            image_points=self.image_points,
-            world_points=new_world_points,
-            constraints=self.constraints,
-            _optimization_status=self._optimization_status,
-        )
+        return self._apply_frame_transform(transform)
 
     # ------------------------------------------------------------------
     # Metric anchoring (post-BA). Each returns a new frozen CaptureVolume.
@@ -1147,15 +1215,7 @@ class CaptureVolume:
             translation=np.zeros(3, dtype=np.float64),
             scale=scale,
         )
-        new_camera_array, new_world_points = apply_similarity_transform(self.camera_array, self.world_points, transform)
-
-        return CaptureVolume(
-            camera_array=new_camera_array,
-            image_points=self.image_points,
-            world_points=new_world_points,
-            constraints=self.constraints,
-            _optimization_status=self._optimization_status,
-        )
+        return self._apply_frame_transform(transform)
 
     def _compile_cue(self, cue: CameraDistance | SegmentLength | Stature) -> tuple[float, float, float]:
         """Reduce a strict (user-typed) cue to (d_arbitrary, d_metric, sigma_m).
@@ -1324,15 +1384,7 @@ class CaptureVolume:
             translation=np.zeros(3, dtype=np.float64),
             scale=1.0,
         )
-        new_camera_array, new_world_points = apply_similarity_transform(self.camera_array, self.world_points, transform)
-
-        return CaptureVolume(
-            camera_array=new_camera_array,
-            image_points=self.image_points,
-            world_points=new_world_points,
-            constraints=self.constraints,
-            _optimization_status=self._optimization_status,
-        )
+        return self._apply_frame_transform(transform)
 
     def grounded(
         self,

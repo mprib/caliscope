@@ -138,3 +138,31 @@ def test_non_playable_timelines_disable_playback_controls(qapp, indices: list[in
     widget._toggle_playback(True)
     assert not widget.is_playing
     assert not widget.playback_timer.isActive()
+
+
+def test_rapid_view_model_swaps_retain_sphere_clouds_and_survive_gc(qapp) -> None:
+    """Camera-only <-> points transitions and rapid preserve_camera swaps retain SphereCloud entities safely."""
+    import gc
+
+    cam_only = PlaybackViewModel.from_camera_array_only(CameraArray({}))
+    widget = Qt3DPlaybackWidget(cam_only)
+    assert widget._sphere_cloud is None
+
+    widget.set_view_model(_view_model([0, 3, 6]), preserve_camera=True)
+    assert widget._sphere_cloud is not None
+    assert len(widget._sphere_cloud._entities) == 1
+
+    for _ in range(8):
+        widget.set_view_model(_view_model([0, 3, 6]), preserve_camera=True)
+        gc.collect()
+        qapp.processEvents()
+
+    assert len(widget._retained_clouds) == 8
+    assert all(len(cloud._entities) == 1 for cloud in widget._retained_clouds)
+
+    # Transition back to camera-only retains the active SphereCloud too
+    widget.set_view_model(cam_only, preserve_camera=True)
+    gc.collect()
+    qapp.processEvents()
+    assert widget._sphere_cloud is None
+    assert len(widget._retained_clouds) == 9

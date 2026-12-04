@@ -453,6 +453,197 @@ def test_from_points_and_extrinsics_reproduces_ground_truth_world_points():
     assert np.abs(error).max() < GROUND_TRUTH_TRIANGULATION_TOLERANCE_M
 
 
+def _make_synthetic_capture_volume(*, fisheye: bool = False) -> CaptureVolume:
+    from copy import deepcopy
+
+    scene = SyntheticScene.single(
+        camera_array=CameraSynthesizer().add_ring(n=3, radius=2.0, height=0.5, lens=IDEAL).build(),
+        calibration_object=CalibrationObject.planar_grid(rows=3, cols=4, spacing=0.05),
+        trajectory=Trajectory.orbital(n_frames=6, radius=0.2, arc_extent_deg=90.0, tumble_rate=1.0),
+        pixel_noise_sigma=0.2,
+    )
+    camera_array = deepcopy(scene.camera_array)
+    if fisheye:
+        for cam in camera_array.cameras.values():
+            cam.fisheye = True
+            cam.distortions = np.array([-0.05, 0.01, -0.002, 0.0005], dtype=np.float64)
+    return CaptureVolume(
+        camera_array=camera_array,
+        image_points=scene.image_points_noisy,
+        world_points=scene.world_points,
+    )
+
+
+def test_point_data_n_rows_truthiness_and_has_object_at():
+    empty_wp = WorldPoints(
+        pd.DataFrame(columns=["sync_index", "object_id", "keypoint_id", "x_coord", "y_coord", "z_coord", "frame_time"])
+    )
+    # Empty WorldPoints must remain truthy (no __len__ override)
+    assert bool(empty_wp) is True
+    assert empty_wp.n_rows == 0
+    assert empty_wp.has_object_at(0, 0) is False
+
+    wp = WorldPoints(
+        pd.DataFrame(
+            [
+                {
+                    "sync_index": 5,
+                    "object_id": 2,
+                    "keypoint_id": 0,
+                    "x_coord": 0.0,
+                    "y_coord": 0.0,
+                    "z_coord": 1.0,
+                    "frame_time": 0.0,
+                },
+            ]
+        )
+    )
+    assert wp.n_rows == 1
+    assert wp.has_object_at(2, 5) is True
+    assert wp.has_object_at(2, 6) is False
+    assert wp.has_object_at(3, 5) is False
+
+    ip = ImagePoints(
+        pd.DataFrame(
+            [
+                {"sync_index": 5, "cam_id": 0, "object_id": 2, "keypoint_id": 0, "img_loc_x": 10.0, "img_loc_y": 20.0},
+            ]
+        )
+    )
+    assert ip.n_rows == 1
+
+
+@pytest.mark.parametrize("index_labels", [[2, 0, 1], [12, 13, 14]])
+def test_img_to_obj_map_uses_positional_world_indices_on_non_default_index(index_labels: list[int]):
+    """Non-default world_df.index labels map to exact 0-based positional indices."""
+    from caliscope.core.point_data import STATIC_SYNC_INDEX
+
+    world_df = pd.DataFrame(
+        [
+            {
+                "sync_index": 0,
+                "object_id": 1,
+                "keypoint_id": 0,
+                "x_coord": 0.0,
+                "y_coord": 0.0,
+                "z_coord": 1.0,
+                "frame_time": 0.0,
+            },
+            {
+                "sync_index": 0,
+                "object_id": 1,
+                "keypoint_id": 1,
+                "x_coord": 0.1,
+                "y_coord": 0.0,
+                "z_coord": 1.0,
+                "frame_time": 0.0,
+            },
+            {
+                "sync_index": STATIC_SYNC_INDEX,
+                "object_id": 9,
+                "keypoint_id": 0,
+                "x_coord": 0.2,
+                "y_coord": 0.0,
+                "z_coord": 1.0,
+                "frame_time": 0.0,
+            },
+        ],
+        index=index_labels,
+    )
+    img_df = pd.DataFrame(
+        [
+            {"sync_index": 0, "cam_id": 0, "object_id": 1, "keypoint_id": 0, "img_loc_x": 10.0, "img_loc_y": 10.0},
+            {"sync_index": 0, "cam_id": 0, "object_id": 1, "keypoint_id": 1, "img_loc_x": 20.0, "img_loc_y": 10.0},
+            {"sync_index": 5, "cam_id": 0, "object_id": 9, "keypoint_id": 0, "img_loc_x": 30.0, "img_loc_y": 10.0},
+            {"sync_index": 0, "cam_id": 0, "object_id": 1, "keypoint_id": 99, "img_loc_x": 40.0, "img_loc_y": 10.0},
+        ]
+    )
+    constraints = ConstraintSet(distances=(), static_object_ids=frozenset({9}))
+    cam_array = CameraSynthesizer().add_ring(n=2, radius=2.0, height=0.5, lens=IDEAL).build()
+    cv = CaptureVolume(
+        camera_array=cam_array,
+        image_points=ImagePoints(img_df),
+        world_points=WorldPoints(world_df),
+        constraints=constraints,
+    )
+    np.testing.assert_array_equal(cv.img_to_obj_map, np.array([0, 1, 2, -1], dtype=np.int32))
+    assert cv.img_to_obj_map.flags.writeable is False
+
+
+def test_dataclasses_replace_recomputes_img_to_obj_map():
+    from dataclasses import replace
+
+    cv = _make_synthetic_capture_volume()
+    reordered_wp = WorldPoints(cv.world_points.df.iloc[::-1].reset_index(drop=True))
+    replaced = replace(cv, world_points=reordered_wp)
+    n_world = reordered_wp.n_rows
+    expected = np.where(cv.img_to_obj_map >= 0, (n_world - 1) - cv.img_to_obj_map, -1)
+    np.testing.assert_array_equal(replaced.img_to_obj_map, expected)
+    assert replaced.img_to_obj_map.flags.writeable is False
+
+
+@pytest.mark.parametrize("fisheye", [False, True])
+def test_frame_transforms_carry_invariant_reports_and_match_fresh_reprojection(fisheye: bool):
+    """Frame transforms carry cached reports by identity and match cold recomputation."""
+    from caliscope.core.scale_cues import CameraDistance
+
+    cv = _make_synthetic_capture_volume(fisheye=fisheye)
+    # Warm both caches
+    orig_reproj = cv.reprojection_report
+    orig_scale = cv.volumetric_scale_report
+
+    cam_ids = sorted(cv.camera_array.posed_cameras.keys())
+    up_map = {cid: np.array([0.0, -1.0, 0.0]) for cid in cam_ids}
+    first_sync = int(cv.unique_sync_indices[0])
+
+    rigid_variants = [
+        cv.rotate("z", 90.0),
+        cv.translate(x=1.5, y=-0.5, z=0.25),
+        cv.align_to_object(sync_index=first_sync, object_id=0),
+        cv.oriented(up_map),
+    ]
+    for transformed in rigid_variants:
+        assert transformed.reprojection_report is orig_reproj
+        assert transformed.volumetric_scale_report is orig_scale
+        assert transformed.img_to_obj_map.flags.writeable is False
+
+        # Non-tautological check: build cold CaptureVolume and verify reprojection + scale parity
+        fresh = CaptureVolume(
+            camera_array=transformed.camera_array,
+            image_points=transformed.image_points,
+            world_points=transformed.world_points,
+            constraints=transformed.constraints,
+        )
+        np.testing.assert_array_equal(transformed.img_to_obj_map, fresh.img_to_obj_map)
+        np.testing.assert_allclose(
+            fresh.reprojection_report.raw_errors["error_x"].to_numpy(),
+            orig_reproj.raw_errors["error_x"].to_numpy(),
+            atol=1e-4,
+        )
+        np.testing.assert_allclose(
+            fresh.reprojection_report.raw_errors["error_y"].to_numpy(),
+            orig_reproj.raw_errors["error_y"].to_numpy(),
+            atol=1e-4,
+        )
+        assert fresh.volumetric_scale_report.pooled_rmse_mm == pytest.approx(orig_scale.pooled_rmse_mm, abs=1e-9)
+
+    # Non-rigid similarity transform (scaled): carries reprojection_report, invalidates volumetric_scale_report
+    scaled = cv.scaled(CameraDistance(cam_a=cam_ids[0], cam_b=cam_ids[1], meters=5.0))
+    assert scaled.reprojection_report is orig_reproj
+    assert scaled.volumetric_scale_report is not orig_scale
+    fresh_scaled = CaptureVolume(
+        camera_array=scaled.camera_array,
+        image_points=scaled.image_points,
+        world_points=scaled.world_points,
+        constraints=scaled.constraints,
+    )
+    np.testing.assert_allclose(
+        fresh_scaled.reprojection_report.raw_errors["euclidean_error"].to_numpy(),
+        orig_reproj.raw_errors["euclidean_error"].to_numpy(),
+        atol=1e-4,
+    )
+
+
 if __name__ == "__main__":
     import sys
 

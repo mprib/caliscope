@@ -147,6 +147,7 @@ class Qt3DPlaybackWidget(QWidget):
         # result is use-after-free. Append every QEntity here at creation time. Never
         # remove entries — the memory cost is negligible (kilobytes per scene swap).
         self._retained_entities: list[Qt3DCore.QEntity] = []
+        self._retained_clouds: list[SphereCloud] = []
 
         # Debounce timers for slider-driven geometry rebuilds.
         # Without debouncing, dragging a slider fires valueChanged on every
@@ -903,9 +904,13 @@ class Qt3DPlaybackWidget(QWidget):
         # Stop playback
         self.stop_playback()
 
-        # Clear active references so _on_sync_index_changed returns early
-        # during slider range updates below (stale geometry guard).
-        # Dynamic entities are already retained via _retained_entities at creation time.
+        # Disable the old scene and retain the old SphereCloud before clearing
+        # active references so shiboken6 never destroys QEntities mid-render
+        # and _on_sync_index_changed returns early during slider range updates.
+        if self._scene is not None:
+            self._scene.setEnabled(False)
+        if self._sphere_cloud is not None:
+            self._retained_clouds.append(self._sphere_cloud)
         self._sphere_cloud = None
         self._wire_entity = None
         self._wire_buffer = None

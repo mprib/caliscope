@@ -188,6 +188,7 @@ class SphereCloud:
         sphere_radius: float = 0.012,
     ):
         self._parent_entity = Qt3DCore.QEntity(parent)
+        self._entities: list[Qt3DCore.QEntity] = []
         self._transforms: list[Qt3DCore.QTransform] = []
         self._meshes: list[Qt3DExtras.QSphereMesh] = []
         self._materials: list[Qt3DExtras.QPhongMaterial] = []
@@ -208,6 +209,7 @@ class SphereCloud:
             transform.setTranslation(self._HIDDEN_POS)
             entity.addComponent(transform)
 
+            self._entities.append(entity)
             self._transforms.append(transform)
             self._meshes.append(mesh)
             self._materials.append(mat)

@@ -585,6 +585,7 @@ def test_detection_rotation_preserved_on_capture_volume_update_and_membership(tm
 def test_update_capture_volume_sync_workspace_save_beats_inflight_bundle_save(tmp_path: Path, qapp, monkeypatch):
     """C1: Rotating a camera while a bundle save is in flight is not overwritten on disk."""
     coord = WorkspaceCoordinator(tmp_path)
+    coord._capture_volume_save_debounce_ms = 0
     try:
         cameras = {0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)}
         vol = _make_capture_volume(cameras)
@@ -627,6 +628,7 @@ def test_update_capture_volume_coalesces_concurrent_saves_and_recovers_from_fail
     """C2: Concurrent updates serialize with latest-wins coalescing (A -> B, C saves A then C),
     and a failed worker still drains pending saves and unlocks future saves."""
     coord = WorkspaceCoordinator(tmp_path)
+    coord._capture_volume_save_debounce_ms = 0
     try:
         base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
         coord.camera_repository.save(base.camera_array)
@@ -707,6 +709,7 @@ def test_cleanup_waits_for_active_save_flushes_pending_and_ignores_late_signals(
     """O6: cleanup() waits for an active save, flushes any pending update without overlap,
     and ignores queued signals delivered after teardown."""
     coord = WorkspaceCoordinator(tmp_path)
+    coord._capture_volume_save_debounce_ms = 0
     base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
     coord.camera_repository.save(base.camera_array)
     coord.load_camera_array()
@@ -756,6 +759,99 @@ def test_cleanup_waits_for_active_save_flushes_pending_and_ignores_late_signals(
     assert np.allclose(reloaded.camera_array.cameras[0].rotation, vol_b.camera_array.cameras[0].rotation)
 
 
+def test_update_capture_volume_debounces_rapid_clicks_and_flushes_on_cleanup(tmp_path: Path, qapp, monkeypatch):
+    """Rapid updates coalesce inside the debounce window into one save, and cleanup flushes an unfired debounce."""
+    coord = WorkspaceCoordinator(tmp_path)
+    coord._capture_volume_save_debounce_ms = 40
+    try:
+        base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
+        coord.camera_repository.save(base.camera_array)
+        coord.load_camera_array()
+
+        saved_volumes: list[object] = []
+        orig_save = coord.capture_volume_repository.save
+
+        def tracking_save(cv):
+            saved_volumes.append(cv)
+            orig_save(cv)
+
+        monkeypatch.setattr(coord.capture_volume_repository, "save", tracking_save)
+
+        vol_1 = base.rotate("z", 10.0)
+        vol_2 = base.rotate("z", 20.0)
+        vol_3 = base.rotate("z", 30.0)
+        coord.update_capture_volume(vol_1)
+        coord.update_capture_volume(vol_2)
+        coord.update_capture_volume(vol_3)
+
+        # Debounce timer has not fired yet -> zero background saves started synchronously
+        assert saved_volumes == []
+        assert _wait_for_signal(coord.status_changed), "debounced save timed out"
+        assert saved_volumes == [vol_3]
+
+        # Now queue another update with a long debounce and close immediately: cleanup() must flush it
+        coord._capture_volume_save_debounce_ms = 5_000
+        vol_4 = base.rotate("z", 40.0)
+        coord.update_capture_volume(vol_4)
+        assert saved_volumes == [vol_3]
+    finally:
+        coord.cleanup()
+
+    assert saved_volumes == [vol_3, vol_4]
+    reloaded = coord.capture_volume_repository.load()
+    assert np.allclose(reloaded.camera_array.cameras[0].rotation, vol_4.camera_array.cameras[0].rotation)
+
+
+def test_capture_volume_repository_skips_unchanged_image_points_csv(tmp_path: Path, monkeypatch):
+    """Rotating a saved/loaded CaptureVolume skips rewriting image_points.csv unless changed or modified on disk."""
+    from caliscope.core.point_data import ImagePoints
+    from caliscope.repositories.capture_volume_repository import CaptureVolumeRepository
+
+    repo = CaptureVolumeRepository(tmp_path / "capture_volume")
+    base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
+
+    write_calls = 0
+    orig_to_csv = ImagePoints.to_csv
+
+    def counting_to_csv(self, path):
+        nonlocal write_calls
+        write_calls += 1
+        return orig_to_csv(self, path)
+
+    monkeypatch.setattr(ImagePoints, "to_csv", counting_to_csv)
+
+    # First save writes image_points.csv
+    repo.save(base)
+    assert write_calls == 1
+
+    # Rotating shares the same ImagePoints object -> skips rewriting image_points.csv
+    rotated = base.rotate("z", 90.0)
+    assert rotated.image_points is base.image_points
+    repo.save(rotated)
+    assert write_calls == 1
+
+    # Fresh repository loading from disk also records the loaded ImagePoints and skips rewrite on rotate
+    repo2 = CaptureVolumeRepository(tmp_path / "capture_volume")
+    loaded = repo2.load()
+    repo2.save(loaded.rotate("x", 90.0))
+    assert write_calls == 1
+
+    # New ImagePoints object (e.g. post-filter) forces rewrite
+    filtered_like = CaptureVolume(
+        camera_array=loaded.camera_array,
+        image_points=ImagePoints(loaded.image_points.df),
+        world_points=loaded.world_points,
+        constraints=loaded.constraints,
+    )
+    repo2.save(filtered_like)
+    assert write_calls == 2
+
+    # Deleting image_points.csv externally forces rewrite even for the same object
+    repo2.image_points_path.unlink()
+    repo2.save(filtered_like)
+    assert write_calls == 3
+
+
 def test_presenter_and_signal_contracts_for_detection_rotation(tmp_path: Path, qapp, monkeypatch):
     """O3/O4/§4.4: Signal split avoids ReconstructionPresenter rebuilds, ExtrinsicCalibrationPresenter
     reads latest camera_array via provider, persist_intrinsic_calibration preserves rotation_count,
@@ -763,6 +859,7 @@ def test_presenter_and_signal_contracts_for_detection_rotation(tmp_path: Path, q
     from caliscope.core.calibrate_intrinsics import IntrinsicCalibrationOutput, IntrinsicCalibrationReport
 
     coord = WorkspaceCoordinator(tmp_path)
+    coord._capture_volume_save_debounce_ms = 0
     try:
         base = _make_capture_volume({0: _make_calibrated_camera(0, tx=-0.5), 1: _make_calibrated_camera(1, tx=0.5)})
         coord.camera_repository.save(base.camera_array)

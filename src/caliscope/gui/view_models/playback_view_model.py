@@ -34,36 +34,85 @@ class PlaybackViewModel:
         self.wireframe_segments = wireframe_segments or []
         self.frame_rate = fps
 
+        # Initialize all buffers up front so camera-only, empty, and static-only
+        # modes share one consistent representation.
+        self.all_point_keys: list[tuple[int, int]] = []
+        self.n_points = 0
+        self.id_to_index: dict[tuple[int, int], int] = {}
+        self._static_lines = np.empty((0, 2), dtype=np.int32)
+        self._valid_sync_indices = np.empty(0, dtype=np.int64)
+        self._valid_sync_indices.setflags(write=False)
+        self._frame_starts = np.empty(0, dtype=np.intp)
+        self._frame_ends = np.empty(0, dtype=np.intp)
+        self._dyn_point_indices = np.empty(0, dtype=np.intp)
+        self._dyn_coords = np.empty((0, 3), dtype=np.float32)
+        self._static_point_indices = np.empty(0, dtype=np.intp)
+        self._static_coords = np.empty((0, 3), dtype=np.float32)
+
         # Handle camera-only mode (no points)
         if world_points is None:
-            self.all_point_keys: list[tuple[int, int]] = []
-            self.n_points = 0
-            self.id_to_index: dict[tuple[int, int], int] = {}
-            self._static_lines = np.empty((0, 2), dtype=np.int32)
-            self._grouped_points: dict[Any, Any] = {}
             logger.info("PlaybackViewModel initialized in camera-only mode (no points).")
             return
 
-        # 1. Establish the Canonical Map (The "Superset" of all points)
-        # Build unique (object_id, keypoint_id) pairs across the full recording
+        # 1. Single DataFrame extraction and canonical (object_id, keypoint_id) map
         df = world_points.df
-        unique_keys = df[["object_id", "keypoint_id"]].drop_duplicates().sort_values(["object_id", "keypoint_id"])
-        self.all_point_keys = list(zip(unique_keys["object_id"], unique_keys["keypoint_id"]))
-        self.n_points = len(self.all_point_keys)
+        if len(df) == 0:
+            logger.info("PlaybackViewModel initialized with 0 unique points.")
+            return
 
-        # Map: (object_id, keypoint_id) -> Buffer Index (0 to N-1)
+        sync_col = df["sync_index"].to_numpy(dtype=np.int64)
+        obj_col = df["object_id"].to_numpy(dtype=np.int64)
+        kp_col = df["keypoint_id"].to_numpy(dtype=np.int64)
+        xyz_col = df[["x_coord", "y_coord", "z_coord"]].to_numpy(dtype=np.float32)
+
+        order = np.lexsort((kp_col, obj_col))
+        sorted_obj = obj_col[order]
+        sorted_kp = kp_col[order]
+        is_new = np.empty(len(order), dtype=bool)
+        is_new[0] = True
+        is_new[1:] = (sorted_obj[1:] != sorted_obj[:-1]) | (sorted_kp[1:] != sorted_kp[:-1])
+        unique_obj = sorted_obj[is_new]
+        unique_kp = sorted_kp[is_new]
+
+        point_buf_indices = np.empty(len(order), dtype=np.intp)
+        point_buf_indices[order] = np.cumsum(is_new, dtype=np.intp) - 1
+
+        self.all_point_keys = list(zip(unique_obj.tolist(), unique_kp.tolist()))
+        self.n_points = len(self.all_point_keys)
         self.id_to_index = {key: i for i, key in enumerate(self.all_point_keys)}
 
         logger.info(f"PlaybackViewModel initialized with {self.n_points} unique points.")
 
         # 2. Pre-compute Static Wireframe Topology
-        # This converts point IDs to buffer indices.
-        # Result is (n_lines, 2) array: [index_A, index_B] per row.
+        # Converts point IDs to buffer indices: (n_lines, 2) array of [index_A, index_B].
         self._static_lines = self._build_static_topology()
 
-        # 3. Pre-group data for fast lookup during playback
-        # We group by sync_index so we don't have to filter the huge dataframe every frame.
-        self._grouped_points = {idx: grp for idx, grp in world_points.df.groupby("sync_index")}
+        # 3. Partition static vs. dynamic rows into contiguous sorted arrays
+        static_mask = sync_col == STATIC_SYNC_INDEX
+        if static_mask.any():
+            self._static_point_indices = np.ascontiguousarray(point_buf_indices[static_mask])
+            self._static_coords = np.ascontiguousarray(xyz_col[static_mask])
+
+        dyn_mask = ~static_mask
+        if dyn_mask.any():
+            dyn_sync = sync_col[dyn_mask]
+            dyn_pt_idx = point_buf_indices[dyn_mask]
+            dyn_xyz = xyz_col[dyn_mask]
+
+            if len(dyn_sync) > 1 and not np.all(dyn_sync[1:] >= dyn_sync[:-1]):
+                sort_order = np.argsort(dyn_sync, kind="mergesort")
+                dyn_sync = dyn_sync[sort_order]
+                dyn_pt_idx = dyn_pt_idx[sort_order]
+                dyn_xyz = dyn_xyz[sort_order]
+
+            self._dyn_point_indices = np.ascontiguousarray(dyn_pt_idx)
+            self._dyn_coords = np.ascontiguousarray(dyn_xyz)
+
+            change = np.flatnonzero(dyn_sync[1:] != dyn_sync[:-1]) + 1
+            self._frame_starts = np.concatenate(([0], change)).astype(np.intp, copy=False)
+            self._frame_ends = np.concatenate((change, [len(dyn_sync)])).astype(np.intp, copy=False)
+            self._valid_sync_indices = dyn_sync[self._frame_starts].copy()
+            self._valid_sync_indices.setflags(write=False)
 
     @classmethod
     def from_xyz_csv(
@@ -114,16 +163,13 @@ class PlaybackViewModel:
 
     @property
     def valid_sync_indices(self) -> np.ndarray:
-        """Return sorted array of sync indices that have point data.
+        """Return sorted read-only array of sync indices that have dynamic point data.
 
         Used for slider navigation - the slider should only stop at frames
         that actually have data, not every frame in the min/max range.
         For sparse data (e.g., every 5th frame), this returns [0, 5, 10, ...]
         """
-        if not self._grouped_points:
-            return np.array([], dtype=np.int64)
-        keys = [k for k in self._grouped_points if k != STATIC_SYNC_INDEX]
-        return np.sort(np.array(keys, dtype=np.int64))
+        return self._valid_sync_indices
 
     def get_camera_geometry(self, scale: float = 0.0005) -> dict[str, Any] | None:
         """Pass-through to the static camera builder."""
@@ -162,34 +208,23 @@ class PlaybackViewModel:
         Points missing in this frame are filled with NaN.
         """
         # Initialize with NaN (invisible — Qt3D moves these off-screen)
-        # Shape is (N, 3)
         points_buffer = np.full((self.n_points, 3), np.nan, dtype=np.float32)
 
-        if sync_index in self._grouped_points:
-            frame_df = self._grouped_points[sync_index]
+        if sync_index == STATIC_SYNC_INDEX:
+            if len(self._static_point_indices) > 0:
+                points_buffer[self._static_point_indices] = self._static_coords
+            return FrameGeometry(points=points_buffer)
 
-            coords = frame_df[["x_coord", "y_coord", "z_coord"]].values.astype(np.float32)
+        if len(self._valid_sync_indices) > 0:
+            pos = int(np.searchsorted(self._valid_sync_indices, sync_index))
+            if pos < len(self._valid_sync_indices) and self._valid_sync_indices[pos] == sync_index:
+                start = self._frame_starts[pos]
+                end = self._frame_ends[pos]
+                points_buffer[self._dyn_point_indices[start:end]] = self._dyn_coords[start:end]
 
-            # Map each row's (object_id, keypoint_id) to its canonical buffer index
-            indices = []
-            valid_rows = []
-            for i, (oid, kid) in enumerate(zip(frame_df["object_id"].values, frame_df["keypoint_id"].values)):
-                key = (int(oid), int(kid))
-                if key in self.id_to_index:
-                    indices.append(self.id_to_index[key])
-                    valid_rows.append(i)
-
-            if indices:
-                points_buffer[indices] = coords[valid_rows]
-
-        # Static points (rigid objects) are present at every frame
-        if STATIC_SYNC_INDEX in self._grouped_points and sync_index != STATIC_SYNC_INDEX:
-            static_df = self._grouped_points[STATIC_SYNC_INDEX]
-            static_coords = static_df[["x_coord", "y_coord", "z_coord"]].values.astype(np.float32)
-            for i, (oid, kid) in enumerate(zip(static_df["object_id"].values, static_df["keypoint_id"].values)):
-                key = (int(oid), int(kid))
-                if key in self.id_to_index:
-                    points_buffer[self.id_to_index[key]] = static_coords[i]
+        # Static points (rigid objects) are present at every frame (static takes precedence)
+        if len(self._static_point_indices) > 0:
+            points_buffer[self._static_point_indices] = self._static_coords
 
         return FrameGeometry(points=points_buffer)
 

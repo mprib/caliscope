@@ -88,3 +88,35 @@ def test_round_trip_all_three_settings(tmp_path: Path) -> None:
     assert reloaded.get_refine_intrinsics() is False
     assert reloaded.get_origin_object_id() == 4
     assert reloaded.get_origin_sync_index() == 87
+
+
+def test_set_origin_persists_and_clears_both_keys_in_one_write(tmp_path: Path, monkeypatch) -> None:
+    from caliscope import persistence
+
+    settings_path = tmp_path / "project_settings.toml"
+    repo = ProjectSettingsRepository(settings_path)
+    repo.set_refine_intrinsics(True)
+
+    save_calls = 0
+    real_save = persistence.save_project_settings
+
+    def counting_save(settings, path):
+        nonlocal save_calls
+        save_calls += 1
+        return real_save(settings, path)
+
+    monkeypatch.setattr(persistence, "save_project_settings", counting_save)
+
+    repo.set_origin(4, 87)
+    assert save_calls == 1
+    reloaded = ProjectSettingsRepository(settings_path)
+    assert reloaded.get_origin_object_id() == 4
+    assert reloaded.get_origin_sync_index() == 87
+    assert reloaded.get_refine_intrinsics() is True
+
+    repo.set_origin(None, None)
+    assert save_calls == 2
+    reloaded = ProjectSettingsRepository(settings_path)
+    assert reloaded.get_origin_object_id() is None
+    assert reloaded.get_origin_sync_index() is None
+    assert reloaded.get_refine_intrinsics() is True

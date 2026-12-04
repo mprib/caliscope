@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
 
 import numpy as np
 
-from caliscope.core.capture_volume import CaptureVolume
 from caliscope.core.scale_accuracy import VolumetricScaleReport
 from caliscope.core.workflow_status import StepStatus
 from caliscope.gui.presenters.extrinsic_calibration_presenter import (
@@ -93,12 +92,6 @@ class ExtrinsicCalibrationView(QWidget):
         self._setup_ui()
         self._connect_signals()
         self._update_ui_for_state(presenter.state)
-
-        # Restored sessions already have a capture volume but never emit
-        # capture_volume_changed (that signal only fires on new operations),
-        # so populate the origin combo directly from current state.
-        if self._presenter.capture_volume is not None:
-            self._populate_origin_combo()
 
         # Emit initial state (coverage, workflow strip, and if restored session: quality + 3D viz)
         self._presenter.emit_initial_state()
@@ -447,7 +440,7 @@ class ExtrinsicCalibrationView(QWidget):
         self._presenter.workflow_updated.connect(self._on_workflow_updated)
         self._presenter.coverage_updated.connect(self._on_coverage_updated)
         self._presenter.view_model_updated.connect(self._on_view_model_updated)
-        self._presenter.capture_volume_changed.connect(self._on_capture_volume_changed)
+        self._presenter.origin_options_changed.connect(self._on_origin_options_changed)
 
         # View -> Presenter
         self._action_btn.clicked.connect(self._on_action_clicked)
@@ -598,9 +591,8 @@ class ExtrinsicCalibrationView(QWidget):
 
     def _on_rotate_clicked(self, axis: str, degrees: float) -> None:
         """Handle rotation button click."""
-        self._show_status(f"Rotating {axis} axis…")
         self._presenter.rotate(axis, degrees)
-        self._show_status("Ready", timeout_ms=3000)
+        self._show_status(f"Rotated {axis.upper()} {degrees:+.0f}°", timeout_ms=3000)
 
     def _on_set_origin_clicked(self) -> None:
         """Handle set origin button click."""
@@ -609,11 +601,9 @@ class ExtrinsicCalibrationView(QWidget):
             return
 
         # A frame-based origin needs a frame; with no valid sync indices there is
-        # nothing to align to, so avoid flashing a "Setting origin…" status for a no-op.
+        # nothing to align to.
         if not opt.is_static and len(self._valid_sync_indices) == 0:
             return
-
-        self._show_status("Setting origin…")
 
         if opt.is_static:
             self._presenter.align_to_origin(opt.object_id, None)
@@ -621,22 +611,17 @@ class ExtrinsicCalibrationView(QWidget):
             actual_sync_index = int(self._valid_sync_indices[self._frame_slider.value()])
             self._presenter.align_to_origin(opt.object_id, actual_sync_index)
 
-        self._show_status("Ready", timeout_ms=3000)
+        self._show_status("Origin updated", timeout_ms=3000)
 
     def _show_status(self, message: str, timeout_ms: int = 0) -> None:
-        from PySide6.QtWidgets import QApplication, QMainWindow
+        from PySide6.QtWidgets import QMainWindow
 
         window = self.window()
         if isinstance(window, QMainWindow):
             window.statusBar().showMessage(message, timeout_ms)
-            app = QApplication.instance()
-            if app is not None:
-                app.processEvents()
 
-    def _populate_origin_combo(self) -> None:
-        """Populate the origin combo from the presenter, preselecting the persisted origin."""
-        options = self._presenter.get_origin_options()
-
+    def _on_origin_options_changed(self, options: list[OriginOption]) -> None:
+        """Populate the origin combo from presenter options, preselecting the persisted origin."""
         self._origin_combo.blockSignals(True)
         self._origin_combo.clear()
         for opt in options:
@@ -754,9 +739,13 @@ class ExtrinsicCalibrationView(QWidget):
         if self._quality_data is None:
             return
 
+        cameras = self._presenter.current_cameras()
+        if not cameras:
+            return
+
         depth_ratios = {row.cam_id: row.depth_ratio for row in self._quality_data.camera_rows}
         dialog = LensModelDialog(
-            cameras=self._quality_data.cameras,
+            cameras=cameras,
             video_paths=self._quality_data.extrinsic_video_paths,
             depth_ratios=depth_ratios,
             initial_cam_id=cam_id,
@@ -797,10 +786,6 @@ class ExtrinsicCalibrationView(QWidget):
         dialog.adjustSize()
         dialog.show()
         self._coverage_dialog = dialog
-
-    def _on_capture_volume_changed(self, capture_volume: CaptureVolume) -> None:  # noqa: ARG002
-        """Refresh origin combo whenever the capture volume changes (calibrate, filter, rotate, align)."""
-        self._populate_origin_combo()
 
     def _on_view_model_updated(self, view_model: PlaybackViewModel) -> None:
         """Handle view model update from presenter."""

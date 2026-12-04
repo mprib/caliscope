@@ -53,6 +53,18 @@ class CaptureVolumeRepository:
         self.image_points_path = base_path / "image_points.csv"
         self.world_points_path = base_path / "world_points.csv"
 
+        # Tracks the last ImagePoints object known to match image_points.csv on disk
+        # so rigid transforms (rotate, set origin) skip rewriting unchanged 2D observations.
+        self._last_saved_image_points: ImagePoints | None = None
+        self._last_saved_image_points_stat: tuple[int, int] | None = None
+
+    def _image_points_stat(self) -> tuple[int, int] | None:
+        try:
+            st = self.image_points_path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
     def load(self) -> CaptureVolume:
         """
         Load complete capture volume from self-contained directory.
@@ -67,17 +79,21 @@ class CaptureVolumeRepository:
             # Load components in dependency order
             camera_array = CameraArray.from_toml(self.camera_array_path)
             image_points = ImagePoints.from_csv(self.image_points_path)
+            image_points_stat = self._image_points_stat()
             world_points = WorldPoints.from_csv(self.world_points_path)
 
             constraints_path = self.base_path / "constraints.toml"
             constraints = ConstraintSet.from_toml(constraints_path) if constraints_path.exists() else None
 
-            return CaptureVolume(
+            capture_volume = CaptureVolume(
                 camera_array=camera_array,
                 image_points=image_points,
                 world_points=world_points,
                 constraints=constraints,
             )
+            self._last_saved_image_points = image_points
+            self._last_saved_image_points_stat = image_points_stat
+            return capture_volume
         except FileNotFoundError as e:
             raise PersistenceError(
                 f"Capture volume file missing at {self.base_path}: {e}. "
@@ -103,7 +119,15 @@ class CaptureVolumeRepository:
             self.base_path.mkdir(parents=True, exist_ok=True)
             # Save components in order: data first
             capture_volume.camera_array.to_toml(self.camera_array_path)
-            capture_volume.image_points.to_csv(self.image_points_path)
+            image_points_unchanged = (
+                capture_volume.image_points is self._last_saved_image_points
+                and self._last_saved_image_points_stat is not None
+                and self._image_points_stat() == self._last_saved_image_points_stat
+            )
+            if not image_points_unchanged:
+                capture_volume.image_points.to_csv(self.image_points_path)
+                self._last_saved_image_points = capture_volume.image_points
+                self._last_saved_image_points_stat = self._image_points_stat()
             capture_volume.world_points.to_csv(self.world_points_path)
 
             constraints_path = self.base_path / "constraints.toml"

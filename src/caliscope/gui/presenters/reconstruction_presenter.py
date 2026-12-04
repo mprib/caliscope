@@ -894,10 +894,15 @@ class ReconstructionPresenter(QObject):
         When the user adjusts the coordinate system origin in the calibration tab,
         the camera extrinsics change. This updates the presenter's reference and
         triggers a view rebuild if showing current calibration (not historical).
+
+        Skips re-probing recording video dimensions when expected camera sizes
+        are unchanged and no Process preflight holds a stale calibration snapshot.
         """
+        old_sizes = self._expected_sizes(self._camera_array)
+        new_sizes = self._expected_sizes(camera_array)
         self._camera_array = camera_array
         requested_dimensions = False
-        if not self.has_active_task:
+        if not self.has_active_task and (old_sizes != new_sizes or self._has_process_dimension_request()):
             self._invalidate_dimension_validation(show_process_restart_notice=True)
             self._request_dimension_check(_DimensionCheckPurpose.SELECTION)
             requested_dimensions = True

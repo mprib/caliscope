@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from caliscope.core.capture_volume import CaptureVolume
 
 import numpy as np
-from scipy.spatial.distance import pdist
+from numpy.typing import NDArray
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,6 @@ class FrameScaleError:
     n_cameras_contributing: int  # cameras that observed corners at this frame
     sum_squared_errors_m2: float  # sum of (measured - true)^2 in meters^2; enables correct pooled RMSE
     sum_squared_relative_errors: float  # sum of ((measured - true) / D_ref)^2; D_ref is per-object nominal diagonal
-    centroid: tuple[float, float, float]  # mean of triangulated world points (post-alignment), NOT obj_loc
 
 
 @dataclass(frozen=True)
@@ -234,6 +233,47 @@ def compute_depth_ratios(capture_volume: "CaptureVolume") -> dict[int, float]:
     return ratios
 
 
+def _batch_frame_scale_errors(
+    world_points: NDArray[np.float64],
+    object_points: NDArray[np.float64],
+) -> tuple[
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    NDArray[np.float64],
+    int,
+]:
+    """Compute pairwise distance scale-error metrics for a batch of B same-sized groups.
+
+    Args:
+        world_points: (B, n, 3) float64 triangulated positions in meters (n >= 2).
+        object_points: (B, n, 3) float64 ideal object positions in meters (n >= 2).
+
+    Returns:
+        (rmse_mm, mean_signed_mm, max_err_mm, sse_m2, sse_rel, n_pairs), where each
+        array has shape (B,).
+    """
+    n_points = world_points.shape[1]
+    iu, ju = np.triu_indices(n_points, k=1)
+    n_pairs = len(iu)
+
+    d_w = np.linalg.norm(world_points[:, iu, :] - world_points[:, ju, :], axis=2)
+    d_o = np.linalg.norm(object_points[:, iu, :] - object_points[:, ju, :], axis=2)
+
+    err = d_w - d_o
+    sse = np.sum(err * err, axis=1)
+    rmse_mm = np.sqrt(sse / n_pairs) * 1000.0
+    mean_signed_mm = np.mean(err, axis=1) * 1000.0
+    max_err_mm = np.max(np.abs(err), axis=1) * 1000.0
+
+    # Per-object normalization: one D_ref (nominal diagonal) shared by all pairs of this object.
+    # Per-pair normalization would inflate short pairs, since triangulation error is ~constant in mm.
+    d_ref = np.max(d_o, axis=1)
+    sse_rel = np.where(d_ref > 0.0, sse / np.where(d_ref > 0.0, d_ref * d_ref, 1.0), 0.0)
+    return rmse_mm, mean_signed_mm, max_err_mm, sse, sse_rel, n_pairs
+
+
 def compute_frame_scale_error(
     world_points: np.ndarray,
     object_points: np.ndarray,
@@ -247,13 +287,11 @@ def compute_frame_scale_error(
     accuracy across the full range of measurement distances and provides
     more statistical power than adjacent-only comparisons.
 
-    Centroid is computed as the mean of world_points, representing the
-    board's 3D position in the calibrated coordinate system at this frame.
-
     Args:
         world_points: (N, 3) triangulated positions at reference frame (meters)
         object_points: (N, 3) ideal charuco positions (meters)
         sync_index: Frame index
+        object_id: Marker/object identifier
         n_cameras_contributing: Number of cameras that observed corners at this frame
 
     Returns:
@@ -269,39 +307,19 @@ def compute_frame_scale_error(
     if n_points < 2:
         raise ValueError(f"Need at least 2 points to compute distances, got {n_points}")
 
-    # Compute centroid of triangulated points (board position in world space)
-    mean_pos = np.mean(world_points, axis=0)
-    centroid = (float(mean_pos[0]), float(mean_pos[1]), float(mean_pos[2]))
-
-    # Compute all pairwise distances: N*(N-1)/2 pairs
-    measured_distances = pdist(world_points)
-    true_distances = pdist(object_points)
-
-    # Distance errors in meters (same units as input)
-    distance_errors = measured_distances - true_distances
-    abs_errors = np.abs(distance_errors)
-
-    # Compute metrics
-    rmse_mm = float(np.sqrt(np.mean(distance_errors**2))) * 1000
-    mean_signed_error_mm = float(np.mean(distance_errors)) * 1000  # signed, not abs
-    max_error_mm = float(np.max(abs_errors)) * 1000
-    sum_squared_errors_m2 = float(np.sum(distance_errors**2))  # in meters^2
-
-    # Per-object normalization: one D_ref (nominal diagonal) shared by all pairs of this object.
-    # Per-pair normalization would inflate short pairs, since triangulation error is ~constant in mm.
-    D_ref = float(np.max(true_distances))
-    sum_squared_relative_errors = sum_squared_errors_m2 / (D_ref**2) if D_ref > 0 else 0.0
+    w = np.asarray(world_points, dtype=np.float64)[None, :, :]
+    o = np.asarray(object_points, dtype=np.float64)[None, :, :]
+    rmse_mm, mean_signed_mm, max_err_mm, sse, sse_rel, n_pairs = _batch_frame_scale_errors(w, o)
 
     return FrameScaleError(
         sync_index=sync_index,
         object_id=object_id,
-        distance_rmse_mm=rmse_mm,
-        distance_mean_signed_error_mm=mean_signed_error_mm,
-        distance_max_error_mm=max_error_mm,
+        distance_rmse_mm=float(rmse_mm[0]),
+        distance_mean_signed_error_mm=float(mean_signed_mm[0]),
+        distance_max_error_mm=float(max_err_mm[0]),
         n_corners=n_points,
-        n_distance_pairs=len(distance_errors),
+        n_distance_pairs=n_pairs,
         n_cameras_contributing=n_cameras_contributing,
-        sum_squared_errors_m2=sum_squared_errors_m2,
-        sum_squared_relative_errors=sum_squared_relative_errors,
-        centroid=centroid,
+        sum_squared_errors_m2=float(sse[0]),
+        sum_squared_relative_errors=float(sse_rel[0]),
     )

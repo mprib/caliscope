@@ -324,6 +324,10 @@ class WorkspaceCoordinator(QObject):
         self._shutting_down: bool = False
         self._capture_volume_save_handle: TaskHandle | None = None
         self._capture_volume_save_pending: bool = False
+        self._capture_volume_save_debounce_ms: int = 250
+        self._capture_volume_save_timer = QTimer(self)
+        self._capture_volume_save_timer.setSingleShot(True)
+        self._capture_volume_save_timer.timeout.connect(self._flush_debounced_capture_volume_save)
 
         # Initialize project files if they don't exist
         self._initialize_project_files()
@@ -1251,6 +1255,14 @@ class WorkspaceCoordinator(QObject):
         handle.cancelled.connect(self._on_capture_volume_save_finished, Qt.ConnectionType.QueuedConnection)
         self.task_manager.start_task(handle.task_id)
 
+    def _flush_debounced_capture_volume_save(self) -> None:
+        """Start the background save after the debounce window expires on the GUI thread."""
+        if self._shutting_down or self._capture_volume_save_handle is not None:
+            return
+        if self._capture_volume_save_pending and self._capture_volume is not None:
+            self._capture_volume_save_pending = False
+            self._start_capture_volume_save(self._capture_volume)
+
     def _on_capture_volume_save_finished(self, *_args: object) -> None:
         """Drain any pending capture-volume save or notify observers on the GUI thread."""
         self._capture_volume_save_handle = None
@@ -1268,7 +1280,9 @@ class WorkspaceCoordinator(QObject):
         Workspace camera_array.toml is saved synchronously on the GUI thread to
         keep a single writer thread and preserve workspace-owned detection
         rotation. Heavy CaptureVolume snapshot persistence and aniposelib export
-        run serialized (single-flight, latest-wins) in the background.
+        run debounced and serialized (single-flight, latest-wins) in the
+        background so pandas CSV formatting does not contend for the GIL before
+        the GUI paints the updated 3D scene.
 
         Args:
             capture_volume: The new CaptureVolume to store
@@ -1281,10 +1295,12 @@ class WorkspaceCoordinator(QObject):
         self.camera_array = merged_camera_array
 
         if not self._shutting_down:
-            if self._capture_volume_save_handle is not None:
-                self._capture_volume_save_pending = True
-            else:
-                self._start_capture_volume_save(capture_volume)
+            self._capture_volume_save_pending = True
+            if self._capture_volume_save_handle is None:
+                if self._capture_volume_save_debounce_ms > 0:
+                    self._capture_volume_save_timer.start(self._capture_volume_save_debounce_ms)
+                else:
+                    self._flush_debounced_capture_volume_save()
 
         try:
             self.camera_repository.save(merged_camera_array)
@@ -1297,13 +1313,15 @@ class WorkspaceCoordinator(QObject):
     def cleanup(self) -> None:
         """Shutdown all background operations.
 
-        Waits for any active capture-volume save thread to finish without the
-        generic 5 s cap, then flushes any coalesced pending save synchronously
-        so no accepted calibration update is dropped on close.
+        Stops the debounce timer, waits for any active capture-volume save
+        thread to finish without the generic 5 s cap, then flushes any
+        coalesced or debounced pending save synchronously so no accepted
+        calibration update is dropped on close.
         """
         logger.info("WorkspaceCoordinator cleanup initiated")
         self._shutting_down = True
         self._poll_timer.stop()
+        self._capture_volume_save_timer.stop()
 
         if self._capture_volume_save_handle is not None:
             self.task_manager.wait_for_task(self._capture_volume_save_handle.task_id)

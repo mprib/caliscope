@@ -54,10 +54,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --group dev --extra gui
 
-      - name: Lint and format check with Ruff
-        run: |
-          uv run ruff check .
-          uv run ruff format --check .
+      - name: Lint with Ruff
+        run: uv run ruff check .
+
+      - name: Check formatting with Ruff
+        if: runner.os == 'Linux'
+        run: uv run ruff format --check .
 
       # Parallel test execution with CI-optimized flags
       - name: Test with pytest (Linux)

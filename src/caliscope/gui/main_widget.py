@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import logging
-import os
 import shutil
-import subprocess
 import sys
 from collections import deque
 from collections.abc import Callable
@@ -11,8 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import rtoml
-from PySide6.QtCore import QTimer, Slot
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent
+from PySide6.QtCore import QTimer, QUrl, Slot
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -573,15 +571,11 @@ class MainWindow(QMainWindow):
         logger.info(f"Opening recent session stored at {project_path}")
         self.launch_workspace(project_path)
 
-    def open_log_dir(self):
-        logger.info(f"Opening logging directory within File Explorer...  located at {LOG_DIR}")
-        if sys.platform == "win32":
-            os.startfile(LOG_DIR)
-        elif sys.platform == "darwin":
-            subprocess.run(["open", LOG_DIR])
-        else:  # Linux and Unix-like systems
-            subprocess.run(["xdg-open", LOG_DIR])
-        pass
+    def open_log_dir(self) -> None:
+        logger.info(f"Opening logging directory at {LOG_DIR}")
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_DIR))):
+            logger.warning(f"Failed to open logging directory at {LOG_DIR}")
 
     def create_new_project_folder(self):
         default_folder = Path(self.app_settings["last_project_parent"])

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import rtoml
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QTabWidget
 
 from caliscope.gui.main_widget import MainWindow
@@ -190,3 +191,27 @@ def test_project_switch_swaps_welcome_and_cleans_coordinator(qapp, tmp_path, set
     window._build_next_deferred_tab(old_gen)
 
     window.close()
+
+
+def test_open_log_dir_uses_qdesktopservices(qapp, tmp_path, settings_path, monkeypatch, caplog):
+    """File -> Open Log Directory creates LOG_DIR if missing and dispatches via QDesktopServices."""
+    log_dir = tmp_path / "logs"
+    monkeypatch.setattr("caliscope.gui.main_widget.LOG_DIR", log_dir)
+
+    window = MainWindow()
+    try:
+        with patch("caliscope.gui.main_widget.QDesktopServices.openUrl", return_value=True) as mock_open:
+            window.open_log_directory_action.trigger()
+
+        assert log_dir.is_dir()
+        mock_open.assert_called_once_with(QUrl.fromLocalFile(str(log_dir)))
+
+        with (
+            caplog.at_level("WARNING", logger="caliscope.gui.main_widget"),
+            patch("caliscope.gui.main_widget.QDesktopServices.openUrl", return_value=False),
+        ):
+            window.open_log_directory_action.trigger()
+
+        assert "Failed to open logging directory" in caplog.text
+    finally:
+        window.close()

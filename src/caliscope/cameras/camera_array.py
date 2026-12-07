@@ -344,9 +344,12 @@ class CameraArray:
         return cls(cameras)
 
     def all_extrinsics_calibrated(self) -> bool:
-        """Checks if ALL cameras in the array have a pose."""
+        """Checks if ALL cameras in the array have a pose.
+
+        An empty array is not calibrated (mirrors `all_intrinsics_calibrated`).
+        """
         if not self.cameras:
-            return True
+            return False
         return not self.unposed_cameras
 
     def all_intrinsics_calibrated(self) -> bool:

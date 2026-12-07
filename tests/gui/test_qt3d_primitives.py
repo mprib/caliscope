@@ -10,9 +10,7 @@ from caliscope.gui.qt3d.primitives import create_double_sided_mesh, create_line_
 
 def _geometry_attributes(entity: Qt3DCore.QEntity) -> dict[str, Qt3DCore.QAttribute]:
     renderer = next(
-        component
-        for component in entity.components()
-        if isinstance(component, Qt3DRender.QGeometryRenderer)
+        component for component in entity.components() if isinstance(component, Qt3DRender.QGeometryRenderer)
     )
     geometry = renderer.geometry()
     assert geometry is not None

@@ -164,8 +164,7 @@ class CharucoTracker(Tracker):
         refined_pitch = self._adjacent_pitch(ids, refined)
         if refined_pitch is None or refined_pitch < raw_pitch * _MIN_REFINED_PITCH_RATIO:
             logger.debug(
-                "Discarding ChArUco refinement after adjacent-corner collapse "
-                "(raw pitch %.2fpx, refined %.2fpx)",
+                "Discarding ChArUco refinement after adjacent-corner collapse (raw pitch %.2fpx, refined %.2fpx)",
                 raw_pitch,
                 refined_pitch if refined_pitch is not None else float("nan"),
             )
@@ -179,8 +178,7 @@ class CharucoTracker(Tracker):
         )
         if np.isfinite(raw_rms) and (not np.isfinite(refined_rms) or refined_rms > allowed_rms):
             logger.debug(
-                "Discarding ChArUco refinement that worsened planar RMS "
-                "(raw %.3fpx, refined %.3fpx)",
+                "Discarding ChArUco refinement that worsened planar RMS (raw %.3fpx, refined %.3fpx)",
                 raw_rms,
                 refined_rms,
             )

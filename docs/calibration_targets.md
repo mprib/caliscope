@@ -1,7 +1,8 @@
 # Calibration Targets
 
-Caliscope requires a physical target with known geometry.
+GUI calibration uses a physical target with known geometry.
 Some targets serve both intrinsic and extrinsic calibration; others serve only one.
+From Python, [pose-based calibration](pose_based_calibration.md) can solve camera poses from synchronized body keypoints without a physical target.
 
 | Target | Intrinsic | Extrinsic |
 |--------|-----------|-----------|
@@ -22,9 +23,12 @@ The markers identify each corner, so a partial view of the board still yields us
 **Row and Column Count**: Number of squares in each dimension.
 
 !!! warning "Row and column count are not interchangeable"
-    An 8x5 board is not a 5x8 board. Compare to the GUI preview if you purchased a pre-printed board.
+    An 8x5 board is not a 5x8 board.
+    Compare to the GUI preview if you purchased a pre-printed board.
 
-**Board Size**: Target dimensions for the printed PNG. Does not affect calibration.
+**Board Size** gives the target dimensions for the printed PNG.
+For extrinsic calibration, the measured square size entered in the GUI takes precedence.
+If you omit the square-size override when configuring the board from TOML or Python, Caliscope derives the square size from the board dimensions.
 
 **ArUco Scale**: Ratio of ArUco marker size to square size (default 0.75). Editable in the TOML files but not exposed in the GUI.
 
@@ -112,7 +116,8 @@ You can measure your target after intrinsic calibration, or use different-sized 
 
 ## Same-as-Intrinsic Option
 
-When using a ChArUco board for both stages, the GUI's "Same as Intrinsic" checkbox copies the board configuration.
+With **Same as intrinsic target** checked, both ChArUco stages use the intrinsic board settings.
+Unchecking it copies those settings as a starting point for an independent extrinsic board configuration.
 Leave it disabled if you need different boards for intrinsic and extrinsic calibration.
 
 ---

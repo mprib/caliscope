@@ -1,12 +1,23 @@
 # Reconstruction
 
 !!! note "Calibration verification, not production reconstruction"
-    This pipeline verifies calibration quality and provides quick landmark export. For production 3D reconstruction, use [Pose2Sim](https://github.com/perfanalytics/pose2sim) or [anipose](https://anipose.readthedocs.io/). Caliscope's aniposelib-compatible export lets you calibrate here and hand off to those tools.
+    Use this pipeline to inspect calibration quality and export landmarks.
+    For production 3D reconstruction, use [Pose2Sim](https://github.com/perfanalytics/pose2sim) or [anipose](https://anipose.readthedocs.io/).
+    To hand a calibration to those tools, use `camera_array_aniposelib.toml`, which the GUI writes to the workspace root.
+    It holds posed cameras only, in the aniposelib TOML layout.
+    The export is checked for format but has not been round-trip tested against Pose2Sim or anipose.
+    The export contains camera calibration parameters only.
 
 The pipeline tracks 2D landmarks with ONNX pose models, then triangulates them into 3D using the calibrated cameras.
-Several RTMPose Halpe26 models ship as built-in model cards and can be downloaded in-app.
-Custom models from SLEAP, DeepLabCut, or other frameworks also work.
+Caliscope includes five RTMPose Halpe26 and two COCO-WholeBody cards.
+Download their weights in the app.
+Custom ONNX models with a SimCC head, such as other RTMPose variants, work through a model card.
+Caliscope can read single-output grayscale heatmaps, but SLEAP exports remain untested.
+DeepLabCut exports are not supported.
 See [Custom ONNX Trackers](onnx_trackers.md) for setup.
+
+With the built-in cards, Reconstruct estimates keypoints for the largest detection independently in each camera and frame.
+To track and link several people, use the scripting API (see [Cross-Camera Track Association](track_association.md)).
 
 ## Workflow
 
@@ -15,6 +26,7 @@ See [Custom ONNX Trackers](onnx_trackers.md) for setup.
    - Recordings are detected from subfolders inside `recordings/` and from external sessions configured in **File -> Configure Paths...**
 3. Choose a tracker from the dropdown menu
 4. Click **Process** to begin landmark tracking and triangulation
+   - Before triangulating, Caliscope interpolates up to three consecutive missing 2D samples per camera and keypoint
 5. Results appear in the 3D viewer when processing completes
 6. Open the results folder link to access trajectory files
 
@@ -24,10 +36,11 @@ After processing, Caliscope saves outputs under `outputs/recordings/<session>/<t
 
 | File | Format | Description |
 |------|--------|-------------|
-| `xy_{tracker}.csv` | Long CSV | 2D tracked points per camera (sync_index, cam_id, frame_index, frame_time, point_id, img_loc_x, img_loc_y, obj_loc_x, obj_loc_y) |
-| `xyz_{tracker}.csv` | Long CSV | Triangulated 3D points (sync_index, point_id, x_coord, y_coord, z_coord, frame_time) |
-| `xyz_{tracker}_labelled.csv` | Wide CSV | Named columns (e.g., nose_x, nose_y, nose_z, left_shoulder_x, ...) |
-| `xyz_{tracker}.trc` | TRC | OpenSim-compatible format for biomechanical modeling |
+| `xy_{tracker}.csv` | Long CSV | 2D tracked points per camera (sync_index, cam_id, frame_index, frame_time, object_id, keypoint_id, img_loc_x, img_loc_y, obj_loc_x, obj_loc_y, obj_loc_z). Written when `save_xy_points` is on in `project_settings.toml` (the default). |
+| `xyz_{tracker}.csv` | Long CSV | Triangulated 3D points (sync_index, object_id, keypoint_id, x_coord, y_coord, z_coord, frame_time) |
+| `xyz_{tracker}_labelled.csv` | Wide CSV | Named columns (e.g., nose_x, nose_y, nose_z, left_shoulder_x, ...). Assumes a single object and drops `object_id`. |
+| `xyz_{tracker}.trc` | TRC | OpenSim-compatible format for biomechanical modeling. Assumes a single object and drops `object_id`. |
+| `cam_{id}_{tracker}.mp4` | MP4 | Per-camera video with tracked points drawn on it. Written when `save_tracked_points_video` is on in `project_settings.toml` (the default). |
 | `camera_array.toml` | TOML | Snapshot of the camera calibration used for this reconstruction |
 
 ### Coordinate Units

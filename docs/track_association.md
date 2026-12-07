@@ -16,6 +16,7 @@ To calibrate from a single walking subject first, see [Pose-Based Calibration](p
 
 Three models take part.
 A detector finds person boxes, a pose model finds keypoints inside a box, and a re-identification encoder turns a box crop into a vector that is similar for crops of the same person.
+Install ONNX Runtime with `pip install "caliscope[tracking]"`.
 
 ```python
 from importlib.resources import files
@@ -80,12 +81,15 @@ linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_
 linked_points = points.for_boxes(linked_boxes)
 ```
 
-`linked_points` holds the keypoints of every linked person, with the same `object_id` in every camera.
+Association uses `sample_points` to decide cross-camera links.
+`linked_points` holds all retained keypoints for linked tracks, including frames outside the association sample, with the same `object_id` in every camera.
+It excludes boxes at or within 24 px of the image edge, keypoints below the pose card's confidence threshold, and tracks that were not linked.
 Object 0 is the person whose boxes cover the most image area, summed across cameras.
 
 Decoding full-length videos dominates multi-pass pipelines.
 `track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.for_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
 `sample_keyframe_boxes` chooses boxes near video keyframes so `extract_reidentification_embeddings` can seek directly to those frames instead of decoding every frame again.
+These boxes need not match the association sample, because re-identification uses one mean embedding per track.
 The separate `track_objects` and `estimate_keypoints` functions remain available when you only need one stage.
 
 ## Read the result
@@ -120,13 +124,14 @@ Save and reload the result with `associations.to_toml(path)` and `TrackAssociati
 The decision has two stages.
 
 **At each sampled moment**, the boxes of all cameras are matched with the method of Dong et al. (2019), Section 3.2.
-Every pair of boxes in different cameras gets an affinity between 0 and 1 from two measurements.
-The geometric one asks whether the keypoints of each box lie near the epipolar lines of the other box's keypoints.
-The re-identification one is the cosine similarity of the two embeddings.
-The affinity is the geometric mean of the two, so a pair that fails the geometry cannot match however alike the crops look.
+Pairs of boxes from different cameras with at least three shared keypoints get a geometric affinity.
+It asks whether the keypoints of each box lie near the epipolar lines of the other box's keypoints.
+When both tracks have mean embeddings, Caliscope maps their cosine similarity to an appearance affinity and combines the two scores.
+The combined affinity is the geometric mean of the two, so a pair that fails the geometry cannot match however alike the crops look.
+Pairs with a missing embedding use geometry alone.
 The method then finds the set of matches that agrees around every loop of cameras: if box A matches B and B matches C, then A matches C.
 
-**Across moments**, each pair of tracks is scored by how often it matched out of the moments both tracks were seen.
+**Across moments**, each pair's score is its matching rate among sampled moments with at least three shared keypoints.
 A pair that matched at more than half of them counts toward a link, and a pair that matched at fewer counts against it.
 A pair seen together at fewer than three moments counts for nothing.
 Tracks are then merged into objects while the scores between them are positive on balance, taking the clearest merge first.

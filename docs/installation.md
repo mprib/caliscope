@@ -86,7 +86,7 @@ With your virtual environment activated, you can now install Caliscope using `uv
 For the **desktop app** (GUI with 3D visualization and ONNX pose tracking):
 
 ```bash
-uv pip install caliscope[gui]
+uv pip install "caliscope[gui]"
 ```
 
 For **scripting and library use** (no GUI dependencies):
@@ -98,10 +98,27 @@ uv pip install caliscope
 For **headless pose tracking** (scripting install plus ONNX inference, no GUI):
 
 ```bash
-uv pip install caliscope[tracking]
+uv pip install "caliscope[tracking]"
 ```
 
-The standard install includes the calibration pipeline (intrinsic and extrinsic) and the scripting API (`caliscope.api`). The `[tracking]` extra adds `onnxruntime` for neural pose tracking. The `[gui]` extra includes `[tracking]` and adds the PySide6 desktop interface and 3D visualization.
+For **headless pose tracking on an NVIDIA GPU**:
+
+```bash
+uv pip install "caliscope[tracking-gpu]"
+```
+
+Caliscope tries CUDA when ONNX Runtime exposes it and falls back to CPU if CUDA does not initialize.
+
+The quotes keep shells such as zsh, the macOS default, from treating the square brackets as a filename pattern.
+
+The standard install includes the calibration pipeline (intrinsic and extrinsic) and the scripting API (`caliscope.api`).
+The `[tracking]` extra adds `onnxruntime` for neural pose tracking.
+The `[gui]` extra includes `[tracking]` and adds the PySide6 desktop interface and 3D visualization.
+The `[tracking-gpu]` extra adds `onnxruntime-gpu` instead.
+
+!!! warning "Install one ONNX Runtime build per environment"
+    `onnxruntime` and `onnxruntime-gpu` both import as `onnxruntime`, so `[tracking-gpu]` cannot share an environment with `[tracking]` or `[gui]` (which installs `[tracking]`).
+    Use `[tracking-gpu]` in a separate environment for headless scripting.
 
 See [Custom ONNX Trackers](onnx_trackers.md) for details on pose model setup.
 
@@ -112,3 +129,19 @@ With the package installed and the virtual environment activated, the main GUI c
 ```bash
 caliscope
 ```
+
+To try pose-based calibration on public sample video, run:
+
+```bash
+caliscope demo
+```
+
+The demo downloads a short four-camera clip from Pose2Sim and the required models (about 260 MB on first run), calibrates the cameras from a walking person, and opens the result in your web browser.
+It needs one of the `[tracking]`, `[tracking-gpu]`, or `[gui]` extras.
+
+## Troubleshooting
+
+If a 3D view in the desktop app stays blank or reports that OpenGL is unavailable, update your graphics driver and restart Caliscope.
+
+Earlier versions read a `force_cpu_rendering` option from `settings.toml`.
+That option has been removed, and Caliscope ignores it if it remains in the file.

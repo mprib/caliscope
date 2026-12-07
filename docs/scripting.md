@@ -6,8 +6,9 @@ You can run intrinsic and extrinsic calibration from a script without the GUI.
 The standard install includes the API:
 
 ```bash
-uv pip install caliscope        # calibration library + scripting API
-uv pip install caliscope[gui]   # adds desktop app, 3D visualization, and pose tracking
+uv pip install caliscope             # calibration library + scripting API
+uv pip install "caliscope[tracking]" # adds ONNX pose tracking for headless scripts
+uv pip install "caliscope[gui]"      # adds desktop app, 3D visualization, and pose tracking
 ```
 
 Everything below uses the `caliscope.api` module.
@@ -130,6 +131,8 @@ Pass `progress=None` to suppress it.
 This whole step is optional.
 The extrinsic pipeline can recover intrinsics during bundle adjustment; see [Calibrating without intrinsics](#calibrating-without-intrinsics-experimental) below. This path is experimental.
 
+To save intrinsics-only cameras for [pose-based calibration](pose_based_calibration.md), call `cameras.to_toml("camera_array.toml")`.
+
 ## Step 4: Extract time-aligned points for extrinsic calibration
 
 ```python
@@ -142,8 +145,10 @@ extrinsic_videos = {
 ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
 ```
 
-This function reads all videos concurrently (one thread per camera), aligns frames by timestamp, and runs the tracker on each time-aligned moment.
+The function uses up to one worker per camera, limited by available CPUs and capped at eight workers.
+It aligns frames by timestamp and tracks the aligned frames.
 The result is a single `ImagePoints` DataFrame with observations from all cameras.
+See [Point tables](#point-tables) for its columns.
 
 If your cameras were not hardware-synchronized, pass a timestamps file:
 
@@ -290,8 +295,10 @@ Use a measured camera baseline when you have one:
 volume = volume.scaled(CameraDistance(cam_a=0, cam_b=3, meters=4.2))
 ```
 
-Otherwise, a Halpe26 model card can create a stature cue from a measured stature.
-Load the same card used for pose tracking, then pass its cue as the only scale source:
+Otherwise, a Halpe26 model card can create a stature cue from the subject's measured standing height.
+Of the built-in cards, the Halpe26 variants define the required `[stature]` chain.
+Custom cards can define their own.
+Load the same card used for pose tracking, then pass its cue to `scaled`:
 
 ```python
 from importlib.resources import files
@@ -304,12 +311,32 @@ card = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
 volume = volume.scaled(card.stature_cue(meters=1.78))
 ```
 
-Select the primary person before pose estimation, then use the resulting reconstruction for the cue.
-Do not combine a stature cue with a camera-distance cue in this workflow.
+By default, the cue uses the pose keypoints for `object_id=0` in the volume you scale, not a separate `triangulate` result.
+To use an associated person, apply the [`associate_tracks`](track_association.md) links before building the volume.
+A volume calibrated from a board holds board corners, not keypoints, so the cue does not apply.
+
+`stature_cue(meters=...)` returns a `Stature` with default options.
+To measure another object or set the uncertainty, replace fields on the cue or build `Stature` directly:
+
+```python
+from dataclasses import replace
+
+cue = replace(card.stature_cue(meters=1.78), object_id=1, sigma_m=0.03)
+volume = volume.scaled(cue)
+```
+
+`sigma_m` defaults to 1% of `meters`.
+`scaled` fits multiple distance cues by inverse-variance-weighted least squares.
+It warns when a pair's implied scale factors differ by more than twice their combined scale uncertainty.
+A `CameraDistance` defaults to `sigma_m=0.01`.
+Because the stature chain only approximates standing height (see below), raise its `sigma_m` if a tape-measured camera distance should dominate.
 
 For each complete frame, the stature cue sums heel-to-ankle, ankle-to-knee, knee-to-hip, and hip-to-shoulder distances on each side.
 It averages the two side totals, adds the distance from the shoulder midpoint to the head, and takes the median across frames.
 It applies no posture filter or correction factor.
+The chain only approximates standing height.
+The heel keypoint sits above the floor, and joint-to-joint segments are not perfectly vertical even in a standing pose.
+Pass the subject's measured standing height as `meters`, and expect some scale bias from these differences.
 Frames missing any required point are skipped.
 If no complete frames remain, the cue raises `ValueError`.
 `stature_cue` also raises `ValueError` for model cards without a stature chain or whose chain names points absent from the card.
@@ -343,7 +370,7 @@ Inspect the grounded reconstruction in the viewer before choosing an offset for 
 print_extrinsic_report(volume)
 ```
 
-The report shows optimization status, reprojection error percentiles, per-camera breakdowns, and scale accuracy metrics (if origin was set).
+The report shows optimization status, reprojection error percentiles, per-camera breakdowns, and scale accuracy metrics when known target distances are available for comparison.
 
 ## Step 8: Save
 
@@ -370,6 +397,8 @@ volume.camera_array.to_aniposelib_toml("camera_array_aniposelib.toml")
 ```
 
 Only posed cameras are written, with rotations as Rodrigues vectors.
+The `[metadata]` error value is a placeholder (`0.0`).
+The file is checked for format but has not been round-trip tested in Pose2Sim or anipose.
 `save` leaves this out on purpose.
 Its directory stays a self-contained snapshot of the calibration, not a mix of snapshot and handoff files.
 
@@ -378,10 +407,31 @@ Its directory stays a self-contained snapshot of the calibration, not a mix of s
 For human recordings, you can select one person's box track before estimating keypoints:
 
 ```python
-from caliscope.api import BoxTracks, estimate_keypoints, track_objects
+from caliscope.api import BoxTracks, track_objects_and_keypoints
 from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 
 timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {cam_id: 0 for cam_id in videos})
+box_tracks, all_points = track_objects_and_keypoints(
+    videos,
+    pose_tracker.detector,
+    pose_tracker,
+    timestamps=timestamps,
+    frame_step=4,
+    min_confidence=pose_tracker.card.confidence_threshold,
+)
+subject_boxes = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
+image_points = all_points.for_boxes(subject_boxes)
+```
+
+`track_objects_and_keypoints` decodes each video once and returns boxes and keypoints for every track.
+`for_boxes` keeps the keypoints whose box is in `subject_boxes` and copies each box's `object_id` onto them, in memory.
+Before that step, every keypoint carries its track's negative (unlinked) `object_id`.
+
+To estimate keypoints only in selected boxes, run tracking first and reread the videos for keypoint inference:
+
+```python
+from caliscope.api import estimate_keypoints, track_objects
+
 box_tracks = track_objects(videos, pose_tracker.detector, timestamps=timestamps, frame_step=4)
 subject_boxes = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
 image_points = estimate_keypoints(
@@ -404,11 +454,11 @@ The keypoint pass uses the saved frame correspondence and rotations; it does not
 The supplied detector and pose tracker are shared across camera workers and must support concurrent inference; each camera has its own box-association state.
 
 Use `box_tracks.to_csv(path)` and `BoxTracks.from_csv(path)` to save and reload the box stage.
-Empty results retain their schema; these new entry points return empty containers when nothing is observed.
+When the tracker detects nothing, `track_objects`, `track_objects_and_keypoints`, and `estimate_keypoints` return empty containers with their usual schema.
 No source gaps are filled.
-The generic extraction entry points retain their existing behavior.
+`extract_image_points` and `extract_image_points_multicam` raise `CalibrationError` when the tracker detects nothing.
 See [pose-based calibration](pose_based_calibration.md) for model setup, recording assumptions and the complete workflow.
-To link several people across calibrated cameras, see [cross-camera track association](track_association.md).
+To link several people across calibrated cameras, see [cross-camera track association](track_association.md), which also covers `sample_keyframe_boxes` and `for_boxes` on association samples.
 
 ## Triangulate with calibrated cameras
 
@@ -423,9 +473,39 @@ world_points.to_csv("world_points.csv")
 The default is two.
 Points below the minimum are omitted, leaving gaps in the reconstruction.
 This setting applies to this scripting call; it does not change the GUI's reconstruction settings.
+The GUI interpolates up to three consecutive missing 2D samples per camera and keypoint before triangulation.
+The scripting call triangulates the supplied points directly.
+Rows with a negative (unlinked) `object_id` are dropped with a `CalibrationWarning`.
+If every row is unlinked, `triangulate` raises `CalibrationError`.
 
 For objects declared static with `static_object_ids`, observations are pooled across frames and the minimum counts distinct cameras over those pooled observations.
 Repeated observations from one camera count as one view.
+
+## Point tables
+
+`ImagePoints` and `WorldPoints` wrap pandas DataFrames, available as `.df`.
+
+| `ImagePoints` column | Meaning |
+|---|---|
+| `sync_index` | Synchronized moment |
+| `cam_id` | Camera |
+| `object_id` | Object the point belongs to; negative means unlinked |
+| `keypoint_id` | Keypoint (board corner or pose landmark) within the object |
+| `img_loc_x`, `img_loc_y` | Pixel location in the original image |
+| `obj_loc_x`, `obj_loc_y`, `obj_loc_z` | Known location on the target in its own frame (empty for pose keypoints) |
+| `track_id` | Optional. Camera-local track from person tracking |
+| `frame_index` | Optional. Source video frame |
+
+| `WorldPoints` column | Meaning |
+|---|---|
+| `sync_index` | Synchronized moment |
+| `object_id`, `keypoint_id` | As in `ImagePoints` |
+| `x_coord`, `y_coord`, `z_coord` | World position in meters |
+| `frame_time` | Time of the moment in seconds, when known |
+
+Person tracking gives each camera-local track a negative `object_id` until it is linked across cameras.
+`primary_tracks` (with `for_boxes` or `estimate_keypoints`) or `associate_tracks` with `apply_associations` assigns non-negative IDs.
+Triangulation and calibration use only rows with a non-negative `object_id`.
 
 ## Calibrating without intrinsics (experimental)
 
@@ -491,8 +571,9 @@ Detection is all-or-nothing, so a frame where any corner is cut off or covered c
 
 ## Matching the GUI
 
-The two surfaces share their calibration code, so the same inputs give the same numbers.
-The GUI just does more of the surrounding steps for you.
+The desktop app and scripting API use the same calibration code.
+Match refinement and filtering settings when comparing results.
+For the one reconstruction difference, see [Triangulate with calibrated cameras](#triangulate-with-calibrated-cameras).
 
 | GUI control | API equivalent |
 |---|---|

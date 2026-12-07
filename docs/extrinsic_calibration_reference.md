@@ -5,8 +5,11 @@ For the step-by-step workflow, see [Extrinsic Calibration](extrinsic_calibration
 
 ## Intrinsic Refinement
 
-The Extrinsics tab has a **"Refine camera intrinsics"** checkbox, on by default.
-When checked, bundle adjustment re-estimates each camera's focal length and leading distortion coefficients (k1, k2) jointly with the camera poses, starting from whatever intrinsics you provided.
+The Extrinsics tab has a **Refine intrinsics during calibration** checkbox, off by default when all cameras have calibrated intrinsics.
+When a camera matrix is missing, the GUI checks the box and disables the control.
+In Python, `calibrate_extrinsics()` defaults to `refine_intrinsics=True` and `CaptureVolume.optimize()` defaults to `refine_intrinsics=False`.
+
+When refinement runs, bundle adjustment fits a single multiplier for both `fx` and `fy` on each Brown-Conrady camera and re-estimates its leading distortion coefficients (k1, k2) jointly with the camera poses.
 The principal point, tangential distortion (p1, p2), and k3 stay fixed.
 
 Refinement works when the calibration target moves toward and away from the cameras enough that its change in size in the image improves the focal length estimate.
@@ -15,40 +18,46 @@ Uncheck the box to lock your provided intrinsics when you trust a careful prior 
 Fisheye cameras are excluded from refinement.
 The equidistant distortion model stays locked during bundle adjustment regardless of the checkbox.
 
-When one or more cameras have no intrinsics at all (see [Skipping Intrinsic Calibration](#skipping-intrinsic-calibration)), the checkbox is forced on: the solver must recover those parameters.
-
 ## The Depth-Ratio Gate
 
 A target at 3 meters with a 50mm lens produces the same image as a target at 6 meters with a 100mm lens.
 If the target stays at roughly the same distance throughout the capture, the solver cannot separate focal length from target distance.
 Moving the target toward and away from the cameras breaks this ambiguity.
 
-Caliscope measures this before refining intrinsics.
-For each camera, it computes the ratio between the farthest and nearest observed target distances.
-If any camera's ratio falls below 2.0, Caliscope disables intrinsic refinement for the entire rig.
-One camera with flat depth coverage gates all the others.
+After an initial extrinsics-only optimization, Caliscope computes a depth ratio for every posed camera, including fisheye cameras.
+For each camera, Caliscope uses all non-static reconstructed points, regardless of which cameras observed them.
+It transforms those points into camera coordinates and divides the 95th percentile by the 5th percentile of their positive `Z` values.
+Refinement requires at least one ratio, and every ratio must be at least 2.0.
+A posed camera with fewer than two positive depths yields an undefined ratio and blocks refinement for the rig.
 
-The gate can silently override the refine-intrinsics checkbox.
-The log records per-camera depth ratios when this happens.
+The gate controls the robust and final optimization passes in `calibrate_extrinsics()`, even when the checkbox is checked.
+When the gate blocks requested refinement, the log records the per-camera ratios and `CalibrationRun.intrinsic_refinement_gated` is `True`.
+The GUI's later filter-and-reoptimize action passes the checkbox setting directly to `CaptureVolume.optimize()` without rerunning the depth gate.
 
 ## Skipping Intrinsic Calibration
 
 !!! warning "Experimental"
-    This path is supported by the pipeline and passes synthetic tests, but has not been validated on real-world data to the same degree as the standard intrinsic-then-extrinsic workflow. The recommended path is to calibrate intrinsics first.
+    This path is supported by the pipeline and passes synthetic tests, but has not been validated on real-world data to the same degree as the standard intrinsic-then-extrinsic workflow.
+    The recommended path is to calibrate intrinsics first.
 
-If a project has extrinsic videos but no intrinsic videos, Caliscope starts each camera from a rough guess (focal length from resolution, zero distortion) and refines focal length, k1, and k2 during bundle adjustment.
-The principal point, tangential distortion, and k3 stay at their assumed values.
+For each pinhole camera missing its camera matrix or distortion coefficients, Caliscope initializes intrinsics with a focal length of half the image width in pixels, a centered principal point, and zero distortion.
+The principal point, tangential distortion, and k3 stay at their assumed values during refinement.
 
-**Prerequisites:** depth variation (move the target toward and away from the cameras) and no fisheye cameras.
-The [depth-ratio gate](#the-depth-ratio-gate) checks depth variation automatically.
-Fisheye cameras require prior [intrinsic calibration](intrinsic_calibration.md).
+PnP initialization with guessed intrinsics requires known target geometry.
+Caliscope attempts to refine those guesses only if the [depth-ratio gate](#the-depth-ratio-gate) passes.
+A mixed rig can include fisheye cameras with prior [intrinsic calibration](intrinsic_calibration.md).
+If the gate blocks refinement, the guesses can remain in the result.
+Check the calibration log or `CalibrationRun.intrinsic_refinement_gated` to see whether the gate blocked the requested refinement.
 
 For the file layout, see [Project Setup](project_setup.md#extrinsic-only-projects).
 
 ## Quality Metrics
 
-After setting the origin, Caliscope computes volumetric scale accuracy:
+After calibration, Caliscope compares reconstructed distances with nominal distances wherever the target geometry is known.
+Setting the origin preserves these distances and their errors.
 
-**Pooled RMSE (mm):** The root-mean-square error of pairwise distances between reconstructed board corners, compared to the known board geometry. Measures how accurately the reconstruction preserves physical scale.
+**Pooled RMSE (mm)** is the root-mean-square difference between reconstructed and nominal distances, pooled across all contributing corner pairs.
 
-**Bias:** Consistently positive errors (reconstructed distances larger than known) suggest the entered board size is too small. Consistently negative errors suggest it is too large. This catches measurement errors in the board dimensions you entered during setup.
+**Bias** is the mean signed difference between reconstructed and nominal distances within each target.
+A positive bias means the reconstructed distances are longer on average, and a negative bias means they are shorter.
+Use an independent measurement to check absolute scale, since calibration uses the same nominal geometry as the report.

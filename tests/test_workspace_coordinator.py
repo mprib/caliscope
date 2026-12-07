@@ -922,3 +922,19 @@ def test_presenter_and_signal_contracts_for_detection_rotation(tmp_path: Path, q
         ext_presenter.cleanup()
     finally:
         coord.cleanup()
+
+
+def test_empty_camera_array_reports_extrinsics_incomplete_even_with_snapshot_file(
+    coordinator: WorkspaceCoordinator,
+):
+    """An empty CameraArray must not vacuously satisfy extrinsic calibration status."""
+    try:
+        coordinator.camera_array = CameraArray({})
+        snapshot_path = coordinator.capture_volume_repository.camera_array_path
+        snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+        snapshot_path.write_text("")
+
+        assert coordinator.all_extrinsics_estimated() is False
+        assert coordinator.get_workflow_status().extrinsic_calibration_complete is False
+    finally:
+        coordinator.cleanup()

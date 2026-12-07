@@ -277,6 +277,29 @@ class TestAllIntrinsicsCalibrated:
         assert arr.all_intrinsics_calibrated() is False
 
 
+class TestAllExtrinsicsCalibrated:
+    def test_empty_array_returns_false(self):
+        # A zero-camera project must not report extrinsic calibration as complete.
+        assert CameraArray({}).all_extrinsics_calibrated() is False
+
+    def test_false_when_camera_unposed(self):
+        arr = CameraArray({0: CameraData(cam_id=0, size=(1920, 1080))})
+        assert arr.all_extrinsics_calibrated() is False
+
+    def test_true_when_all_cameras_posed(self):
+        arr = CameraArray(
+            {
+                0: CameraData(
+                    cam_id=0,
+                    size=(1920, 1080),
+                    rotation=np.eye(3),
+                    translation=np.zeros(3),
+                )
+            }
+        )
+        assert arr.all_extrinsics_calibrated() is True
+
+
 if __name__ == "__main__":
     from caliscope.logger import setup_logging
 

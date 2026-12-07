@@ -57,6 +57,10 @@ jobs:
       - name: Lint with Ruff
         run: uv run ruff check .
 
+      - name: Check formatting with Ruff
+        if: runner.os == 'Linux'
+        run: uv run ruff format --check .
+
       # Parallel test execution with CI-optimized flags
       - name: Test with pytest (Linux)
         if: runner.os == 'Linux'

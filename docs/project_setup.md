@@ -4,16 +4,23 @@ This document explains how to structure your workspace for multicamera calibrati
 
 ## Initial Project Structure
 
-When you create a new project, Caliscope automatically creates the necessary directory structure:
+Caliscope creates the default input folders when you open a workspace.
+Generated results and calibration exports appear after processing.
 
 ```
 workspace/
 ├── calibration/
-│   ├── targets/          # Auto-created calibration target configurations
+│   ├── targets/          # Calibration target configurations (created when a target is saved)
 │   ├── intrinsic/        # Per-camera calibration videos (unsynchronized)
 │   └── extrinsic/        # Multi-camera calibration videos (synchronized)
-└── recordings/           # Motion capture sessions
+├── recordings/           # Motion capture sessions
+├── outputs/              # Generated results (see below)
+├── project_settings.toml           # Project settings, including external input paths
+├── camera_array.toml               # Calibrated camera parameters
+└── camera_array_aniposelib.toml    # Aniposelib-compatible export
 ```
+
+Caliscope skips creating `calibration/intrinsic/` or `calibration/extrinsic/` when you point that source at an external folder (see [External Video Paths](#external-video-paths-and-custom-camera-filenames)).
 
 The application monitors these directories and automatically updates when files are added or changed.
 
@@ -34,6 +41,7 @@ Intrinsic calibration determines each camera's internal properties (focal length
 Place one video per camera in `calibration/intrinsic/`.
 These videos **do not need to be synchronized**.
 Each video should show a calibration target (ChArUco board or chessboard) being moved throughout the camera's field of view.
+ArUco markers are supported for extrinsic calibration only.
 
 ```
 workspace/
@@ -87,7 +95,10 @@ workspace/
 If your cameras are hardware-synchronized (same frame count in every file), Caliscope aligns them automatically.
 
 !!! warning "Non-synchronized cameras"
-    If your cameras are not hardware-synchronized, include a `timestamps.csv` with per-frame timing. Without it, the calibration will suffer from misaligned frames.
+    If your cameras are not hardware-synchronized, include a `timestamps.csv` with per-frame timing.
+    Without it, Caliscope infers timestamps by spreading each camera's frames over the mean clip duration.
+    This assumes aligned starts and works for clips with matching frame rates and frame counts.
+    Caliscope warns when frame counts differ or frame rates differ by at least 1%.
 
 ### `timestamps.csv` Format
 
@@ -115,7 +126,7 @@ Caliscope automatically aligns the videos during processing, inserting blank fra
 
 ### Calibration Output
 
-After extrinsic calibration finishes, Caliscope writes all generated artifacts under `outputs/` in the workspace.
+After extrinsic calibration finishes, Caliscope writes generated files under `outputs/`, plus `camera_array.toml` and `camera_array_aniposelib.toml` in the workspace folder.
 Input video directories stay read-only.
 
 ```
@@ -178,7 +189,7 @@ Open **File -> Configure Paths...** to point intrinsic calibration, extrinsic ca
 - **Per-camera relinking:** click **Relink...** on any row in the resolved camera table to point a single camera in that source at a different video file, and click the revert button to return to the folder rule.
 
 Caliscope saves these overrides under `[inputs]` in `project_settings.toml` and reloads the workspace when you click **Apply & Reload**.
-Because all generated artifacts live under `outputs/` in the workspace, external source folders are never modified.
+Caliscope keeps generated results in the workspace and leaves external video folders untouched.
 
 ```toml
 [inputs.camera_filenames]

@@ -59,12 +59,14 @@ Pick the smallest dictionary that holds all your marker IDs.
 Markers are **mobile** by default (carried through the volume) or **static** (`static = true`, fixed in the scene).
 
 Static markers anchor the reconstruction: Caliscope treats their corners as shared 3D points across all frames.
-Mobile markers provide coverage. If you skip intrinsic calibration or refine intrinsics, sweep a mobile marker toward and away from the cameras to provide the depth variation the solver needs (see [the depth-ratio gate](extrinsic_calibration_reference.md#the-depth-ratio-gate)).
+If you skip intrinsic calibration or refine intrinsics, sweep a mobile marker toward and away from the cameras to provide the depth variation the solver needs (see [the depth-ratio gate](extrinsic_calibration_reference.md#the-depth-ratio-gate)).
+The gate excludes static points, so a static-only set cannot pass it.
 
 Two rules:
 
-1. Links and mirror pairs must join same-class markers (static-static or mobile-mobile). Caliscope rejects a mixed link at load time.
-2. A static marker that moved during capture is detected and dropped before optimization, with a log warning.
+1. Links and mirror pairs must join same-class markers (static-static or mobile-mobile).
+   Caliscope rejects a mixed link at load time.
+2. Caliscope drops a static marker before optimization and logs a warning if its intra-marker rigidity RMSE exceeds 25% of its longest modeled corner-to-corner distance.
 
 ## Editing in the GUI
 
@@ -101,7 +103,8 @@ marker_b = 6
 distance_m = 0.500
 ```
 
-A center link between two fixed markers catches systematic printing error that per-marker geometry cannot detect, since all markers from the same printer share the same bias.
+A center link between two fixed markers adds an independently measured distance and can reveal disagreement with the geometry specified for each marker.
+Distance links act on reconstructed points during bundle adjustment and cannot initialize a disconnected camera group.
 
 ### Corner Numbering
 
@@ -143,8 +146,10 @@ thickness_m = 0.0
 - `anchor_corner_a`, `anchor_corner_b`: one pair of physically coincident corners. Hold the board to a light and read which corner of marker B sits behind a corner of marker A.
 - Both markers must have the same `size_m` and be both-static or both-mobile.
 
-- `thickness_m = 0.0` (paper, laminate): marker B's corners collapse into marker A's. Both sides share four 3D points, so cameras facing opposite sides of the board link through shared points. This is what makes mirror boards useful for surround setups where opposing cameras never share a direct view.
-- Nonzero (foamboard, plywood): all eight corners stay separate, connected by distance constraints at the measured thickness.
+- At `thickness_m = 0.0` (paper, laminate), Caliscope remaps marker B's corners to marker A's before estimating initial camera poses.
+  The four shared 3D points let cameras on opposite sides of the board link even when they never see the same face.
+- With nonzero thickness (foamboard, plywood), all eight corners stay separate, connected by distance constraints at the measured thickness.
+  The constraints act on reconstructed corners during bundle adjustment and cannot initialize a disconnected camera group.
 
 ## Dictionary IDs
 
@@ -176,8 +181,10 @@ The name encodes the grid and count: `DICT_4X4_100` is a 4x4-bit pattern with 10
 2. Save All PNGs from the GUI
 3. Print and mount on rigid backing
 4. Measure distances between markers, record as `[[links]]`
-5. Place static markers in the scene. Record calibration video.
-6. Run extraction, then calibrate. Links enter bundle adjustment automatically.
+5. Place static markers in the scene.
+   Record synchronized views of the same marker corners in overlapping camera pairs until every camera is connected.
+6. Run extraction, then calibrate.
+   Links enter bundle adjustment automatically.
 
 ## Scripting API
 

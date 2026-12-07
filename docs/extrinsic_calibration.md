@@ -28,11 +28,12 @@ Click Calibrate. Caliscope estimates initial camera positions from pairwise PnP,
 The target does not need to be visible in all cameras at once.
 Caliscope chains pairwise relationships transitively: if cameras A–B and B–C each share a view of the target, A–C is inferred.
 This supports surround-view setups where no single target position is visible to every camera.
+Caliscope poses the largest connected group and leaves disconnected cameras unposed.
 
-The result is saved to `calibration/extrinsic/capture_volume/` as three files: `camera_array.toml`, `image_points.csv`, and `world_points.csv`.
+The result is saved to `outputs/extrinsic/capture_volume/`, including `camera_array.toml`, `image_points.csv`, and `world_points.csv`.
 An aniposelib-compatible export (`camera_array_aniposelib.toml`) is written to the workspace root for tools like [Pose2Sim](https://github.com/perfanalytics/pose2sim).
 
-By default, bundle adjustment also refines each camera's focal length and leading distortion.
+The GUI's **Refine intrinsics during calibration** checkbox is off by default when all cameras have calibrated intrinsics.
 See [Extrinsic Calibration Reference](extrinsic_calibration_reference.md) for details on refinement and the depth-ratio gate.
 
 ### 4. Filter and re-optimize
@@ -43,9 +44,15 @@ Per-camera filtering prevents cameras with fewer observations from being disprop
 
 ### 5. Set the origin
 
-Choose a frame where the target sits at the desired world origin.
-Caliscope applies a rigid transformation (rotation and translation) to align the coordinate frame to the board's position.
-Setting the origin enables [scale accuracy metrics](extrinsic_calibration_reference.md#quality-metrics).
+Select a static ArUco marker.
+For a moving target, pick the frame where it sits at the desired origin.
+Caliscope applies a rigid transformation (rotation and translation) to align the world origin and axes with the target's coordinate frame.
+For ArUco, the marker center becomes the origin and its face defines the axes.
+For ChArUco, Caliscope uses the board frame with its front face at `Z=0`.
+Use a level target face if you want its normal to be vertical.
+For calibration without a physical target, see [how to set the world frame](pose_based_calibration.md#set-the-world-frame).
+
+[Scale accuracy metrics](extrinsic_calibration_reference.md#quality-metrics) are available after calibration when reconstructed target distances can be compared with known distances.
 
 ### 6. Rotate axes
 
@@ -53,8 +60,9 @@ Setting the origin enables [scale accuracy metrics](extrinsic_calibration_refere
 
 ## Recording Tips
 
-- The target does not need to be visible in all cameras at once, but each camera pair must share visibility at some point.
-- Move the target toward and away from the cameras, not just across their views. Depth variation is what makes focal length observable.
+- Record enough synchronized views of the same target points to connect every intended camera through overlapping pairs.
+- Move the target toward and away from the cameras, not just across their views.
+  Depth variation is what makes focal length observable.
 - Use targets large enough to detect across your capture volume.
 - Move slowly, use manual focus, and light the scene well.
 - Place the target at the desired world origin in at least one frame.

@@ -6,9 +6,9 @@ Here, a pose tracker identifies matching body keypoints across synchronized came
 Watch the [video walkthrough](https://youtu.be/JM1aT9WjkJw) for a visual overview of the pipeline.
 
 Without a calibration board of known size, the result needs a separate scale measurement and coordinate frame.
-The example below scales the rig to the subject's height using summed body-segment lengths, estimates vertical from each camera's video with [GeoCalib](https://github.com/cvg/GeoCalib) (bundled as ONNX, requiring nothing beyond the `[tracking]` extra), and sets the floor at the lowest reconstructed 3D point.
+The example below uses the subject's measured height to set the rig's global scale after bundle adjustment.
 If you have a measured distance between two cameras instead of the subject's height, you can pass `CameraDistance` to `volume.scaled(...)`.
-The example then centers the origin between the cameras.
+The example estimates vertical with [GeoCalib](https://github.com/cvg/GeoCalib), sets `Z=0` at the lowest reconstructed point, and centers the XY origin on the posed camera centers.
 
 !!! note "Validation"
     In a nine-camera BioCV benchmark from one straight-line walk, pose-based calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
@@ -30,6 +30,8 @@ uvx --from "caliscope[tracking]" caliscope demo
 
 The command downloads Pose2Sim's four-camera `Demo_SinglePerson` recording, its Qualisys reference calibration, and the required ONNX models on first run.
 It then runs the pose-based calibration pipeline, prints the accuracy report, and opens a synced 3D and video viewer in your browser (Three.js loads from a CDN).
+The demo uses an assumed subject stature of 1.70 m to set metric scale before grounding and centering.
+Pass `--stature` with a height in meters to override it, for example `caliscope demo --stature 1.78`.
 Pass `--no-serve` to export the playback bundle and exit without starting the local server.
 
 ## Install
@@ -46,11 +48,12 @@ You need calibrated intrinsics for every camera.
 Follow the [intrinsic-calibration scripting workflow](scripting.md#step-3-intrinsic-calibration) to create the camera-array TOML.
 
 Record one calibration subject walking through the shared capture space.
-Camera views must overlap through enough of the motion to connect the rig.
+The starting pair needs at least eight shared point correspondences across synchronized frames.
+Each additional camera needs at least 50 observations of points reconstructed by the starting pair and a successful pose fit.
 Other people can be visible, but the intended subject's bounding boxes must cover the most image area in each camera, counting each pixel once.
 
-The example first detects people and links their boxes into camera-local tracks.
-It drops boxes near the image edge, keeps the track whose boxes cover the most image area in each camera, and estimates keypoints only in those boxes.
+The example detects people, links their boxes into camera-local tracks, and estimates keypoints in one pass over each video.
+It then drops boxes near the image edge, keeps the track whose boxes cover the most image area in each camera, and selects that person's existing keypoints in memory with `for_boxes()`.
 Track IDs are local to each camera.
 Calibration relies on the recording protocol to select the same person across views, because matching people across cameras needs the camera poses this workflow produces.
 Once the cameras are calibrated, [cross-camera track association](track_association.md) links every person's tracks across the rig.
@@ -99,12 +102,12 @@ from caliscope.trackers.onnx_tracker import OnnxTracker
 # Change these paths, camera IDs, and stature to match your recording.
 CAMERA_ARRAY_TOML = Path("intrinsics/camera_array.toml")
 VIDEOS = {
-    0: Path("markerless/cam_0.mp4"),
-    1: Path("markerless/cam_1.mp4"),
-    2: Path("markerless/cam_2.mp4"),
+    0: Path("pose_based_calibration/cam_0.mp4"),
+    1: Path("pose_based_calibration/cam_1.mp4"),
+    2: Path("pose_based_calibration/cam_2.mp4"),
 }
 SUBJECT_HEIGHT_M = 1.70
-OUTPUT_DIR = Path("markerless_capture_volume")
+OUTPUT_DIR = Path("pose_based_capture_volume")
 
 # Load the packaged RTMPose-l Halpe26 card without starting the GUI.
 card_path = Path(str(files("caliscope.trackers.model_cards"))) / "rtmpose_l_halpe26.toml"
@@ -153,8 +156,6 @@ volume.camera_array.to_aniposelib_toml(OUTPUT_DIR.parent / "camera_array_anipose
 ```
 
 The first run downloads the RTMPose and detector weights if they are absent from `MODELS_DIR`.
-The detector sees every processed frame; keypoint inference sees only the retained subject boxes.
-Each pass reads the source videos; no wall-time speedup is assumed.
 The GeoCalib model also downloads to `MODELS_DIR` the first time `estimate_vertical` runs.
 
 `BoxTracks` supports `to_csv` and `from_csv`, so you can save detections and change the selected track or edge margin without repeating detection.
@@ -163,7 +164,29 @@ Selecting previously unprocessed boxes requires keypoint inference for those box
 The returned image points use `object_id=0` for the selected person and retain camera-local `track_id` and keypoint confidence as additional columns.
 Missing observations remain absent; no boxes or keypoints are interpolated by these stages.
 
-Grounding places the lowest tracked point at `Z=0`.
+### Set metric scale from stature
+
+Use the same model card you tracked with and pass the measured height in meters of the reconstructed subject to `card.stature_cue()`.
+The packaged RTMPose Halpe26 cards for variants t, s, m, l, and x all include a stature chain.
+A custom card needs a [`[stature]` section](onnx_trackers.md#stature-section) with `left_path` and `right_path` (at least two keypoint names each), `shoulders` (exactly two names), and `head` (one name).
+Each name must resolve to a keypoint ID in the card.
+See [the scripting stature example](scripting.md#set-metric-scale) for using the cue or a measured camera baseline.
+
+For each complete frame of the subject (`object_id=0` in this example), Caliscope sums the heel-to-ankle, ankle-to-knee, knee-to-hip, and hip-to-shoulder distances on each side.
+It averages the two sides and adds the distance from the shoulder midpoint to the head keypoint.
+Caliscope takes the median of those finite complete-frame lengths without filtering by posture or applying an anatomical correction.
+Systematic keypoint errors can bias that estimate.
+An absent subject, duplicate chain keypoints within a frame, or no complete frame raises `ValueError`.
+
+`volume.scaled()` returns a uniformly rescaled volume, using measured stature divided by the median chain length when stature is the only cue.
+
+### Set the world frame
+
+`oriented(up=...)` rotates the consensus camera up direction to `+Z` and sets `+Y` to the horizontal projection of the lowest-ID posed camera's forward direction.
+`grounded()` translates the lowest tracked point to `Z=0` by default and places the XY origin below that camera.
+`centered()` moves the XY origin below the centroid of the posed cameras and leaves Z unchanged.
+
+By default, grounding treats the lowest reconstructed point as floor level.
 It does not detect the physical floor.
 Use `lowest_point_height_m` when a reliably tracked low point, such as a foot keypoint, has a known height above the floor.
 Use `mode="pooled_1st_percentile"` only when a few reconstructed points lie below the true floor.
@@ -189,7 +212,7 @@ You can reopen it later without loading a tracker or model card.
 from caliscope.api import CaptureVolume
 from caliscope.gui import view_capture_volume
 
-volume = CaptureVolume.load("markerless_capture_volume")
+volume = CaptureVolume.load("pose_based_capture_volume")
 view_capture_volume(volume, fps=30)
 ```
 
@@ -201,16 +224,18 @@ It does not reproduce the recording timestamps.
 ## What to check
 
 Inspect the report, camera layout, and motion before using the calibration for measurement.
+Verify that every intended camera was posed.
 A low reprojection error and a plausible 3D view do not establish measurement accuracy.
 Look for views that overlap through the motion, a vertical direction that agrees with the scene, and a scale that agrees with an independent measurement.
 
 ## Calibration and motion capture
 
 The person detector and pose estimator supply image observations for calibration and reconstruction.
-Calibration uses those correspondences to estimate camera poses; reconstruction uses known camera poses to triangulate them.
+Calibration uses those correspondences to estimate camera poses.
+Reconstruction uses known camera poses to triangulate tracked keypoints.
 Both depend on selecting the same person across views.
 With several people in view, [cross-camera track association](track_association.md) makes that selection once the cameras are calibrated.
 
 Caliscope's reconstruction supports calibration inspection and landmark export.
-For downstream motion-capture processing, export the camera calibration to tools such as Pose2Sim or anipose.
+For downstream motion capture, export the camera calibration to tools such as Pose2Sim or anipose.
 See [the reconstruction scope](reconstruction.md) and [aniposelib export](scripting.md#aniposelib-export).

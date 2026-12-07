@@ -57,6 +57,9 @@ plugins:
   - search
   - git-revision-date-localized
 
+hooks:
+  - docs_hooks/llms_txt.py
+
 markdown_extensions:
   - toc:
       permalink: true

@@ -7,9 +7,12 @@ After installation, ONNX models appear alongside the built-in trackers in the Re
 ## Requirements
 
 !!! info "Requires the `[tracking]` extra"
-    ONNX inference requires `pip install caliscope[tracking]`. The `[gui]` extra includes it automatically.
+    ONNX inference on CPU requires `pip install "caliscope[tracking]"`.
+    The `[gui]` extra includes it automatically.
 
-On first launch, Caliscope seeds your models directory with model cards for the RTMPose Halpe26 family.
+Caliscope loads built-in model cards from the installed package.
+Put only your own cards in the models directory.
+A card there with the same filename as a built-in card is ignored.
 The `.onnx` weight files are not shipped; they can be downloaded in-app or placed manually.
 
 ### In-App Download
@@ -26,7 +29,9 @@ You can also download weights manually and place the `.onnx` file in the models 
 ## Setup Steps
 
 1. **Obtain or export an ONNX pose estimation model**
-   - Many pose estimation frameworks support ONNX export (MMPose, SLEAP, DeepLabCut with model zoo)
+   - MMPose exports of RTMPose (SimCC head) are the tested path
+   - A heatmap path exists for SLEAP-style exports but is untested (see the input contract below)
+   - DeepLabCut exports are not supported
    - The model must output either SimCC vectors or heatmaps (see format details below)
 
 2. **Locate your models directory**
@@ -57,7 +62,10 @@ Caliscope uses platform-specific data directories following standard conventions
 | **macOS** | `~/Library/Application Support/caliscope/models/` |
 | **Windows** | `C:\Users\<user>\AppData\Local\caliscope\caliscope\models\` |
 
-Place your `.toml` model card files in this directory. The `.onnx` model file can live anywhere; the model card points to it via the `model_path` field (use an absolute path).
+Place your `.toml` model card files in this directory.
+The `.onnx` model file can live anywhere.
+Set `model_path` to an absolute path or a path relative to the models directory.
+In a script, a relative path resolves against the directory passed as `models_dir` to `ModelCard.from_toml()`.
 
 **To find your models directory:**
 
@@ -82,7 +90,7 @@ A model card is a TOML file that describes your ONNX model's configuration. Here
 # Display name in the GUI (optional, defaults to the .onnx filename if omitted)
 name = "RTMPose-t Halpe26"
 
-# Absolute path to your ONNX model file (required)
+# Path to your ONNX model file (required): absolute, or relative to the models directory
 model_path = "/home/user/models/rtmpose-t-halpe26.onnx"
 
 # Output format: "simcc" or "heatmap" (required)
@@ -184,7 +192,7 @@ points = ["neck", "head"]
 
 | Field | Description |
 |-------|-------------|
-| `model.model_path` | Absolute path to the `.onnx` file |
+| `model.model_path` | Path to the `.onnx` file: absolute, or relative to the models directory |
 | `model.format` | Either `"simcc"` or `"heatmap"` (see format details below) |
 | `model.input_size` | `[width, height]` as the model expects (not your video resolution) |
 | `[points]` | Maps point name (string) to output index (integer) |
@@ -197,6 +205,35 @@ points = ["neck", "head"]
 | `model.confidence_threshold` | `0.3` | Minimum confidence to report a point (0.0 to 1.0) |
 | `[segments.*]` | None | Wireframe segment definitions for 3D visualization |
 | `[source]` | None | Download metadata for in-app weight fetching (see below) |
+| `[detector]` | None | Names a person-detector card for top-down cropping (see below) |
+| `[stature]` | None | Keypoint chain for the stature scale cue (see below) |
+
+### Detector Section
+
+```toml
+[detector]
+card = "yolox_s_person"
+```
+
+`card` is the filename stem of a detector card, looked up beside the pose card and then among the built-in cards.
+With a detector, pose runs on a crop around the largest person box in each frame, and a frame with no person yields no keypoints.
+Without one, pose runs once on the full frame.
+In-app download also fetches the detector's weights.
+
+### Stature Section
+
+```toml
+[stature]
+left_path = ["left_heel", "left_ankle", "left_knee", "left_hip", "left_shoulder"]
+right_path = ["right_heel", "right_ankle", "right_knee", "right_hip", "right_shoulder"]
+shoulders = ["left_shoulder", "right_shoulder"]
+head = "head"
+```
+
+These point names define the chain that `ModelCard.stature_cue` measures.
+Each path needs at least two names, and every name must exist in `[points]`.
+The built-in Halpe26 cards define this section; the COCO-WholeBody cards do not.
+See [Set metric scale](scripting.md#set-metric-scale) for how the cue is used.
 
 ### Wireframe Segments
 
@@ -235,13 +272,18 @@ sha256 = "de5fa6ef754e1b19a0f8199d53affef122813e30c580c48be87fcf86c4ec47a7"
 Set `model.format` to match your model's output type:
 
 - **`"simcc"`**: RTMPose and other models using the SimCC head. Two output tensors (X and Y distributions).
-- **`"heatmap"`**: SLEAP exports and other heatmap-based models. One output tensor (2D heat image per keypoint).
+- **`"heatmap"`**: one output tensor (2D heat image per keypoint), intended for SLEAP-style exports and untested.
 
-If unsure, check your training framework's docs or inspect the model's output tensors: two outputs means SimCC, one means heatmap.
+Caliscope resizes the frame (or detector crop) to `input_size` without letterboxing, converts it to grayscale, and feeds a `(1, 1, H, W)` uint8 array with no normalization.
+It expects exactly one output shaped `(1, K, H, W)`.
+Heatmap models that take RGB or normalized input, use NHWC layout, or emit more than one output (such as DeepLabCut's heatmap plus location-refinement outputs) will not work.
+
+Check the ONNX input and output shapes against the requirements above before choosing a format.
 
 ## Built-in Model Cards
 
-The following RTMPose Halpe26 models ship as built-in model cards. Weights are downloaded in-app on first use.
+The following RTMPose models ship as built-in model cards.
+Weights are downloaded in-app on first use.
 
 | Model | Format | Input Size | Keypoints | Download Size | Notes |
 |-------|--------|------------|-----------|---------------|-------|
@@ -250,10 +292,17 @@ The following RTMPose Halpe26 models ship as built-in model cards. Weights are d
 | RTMPose-m Halpe26 | SimCC | 192×256 | 26 | 50 MB | Higher accuracy |
 | RTMPose-l Halpe26 | SimCC | 192×256 | 26 | 100 MB | High accuracy |
 | RTMPose-x Halpe26 | SimCC | 288×384 | 26 | 178 MB | Highest accuracy, largest input |
+| RTMPose-m COCO-WholeBody | SimCC | 192×256 | 133 | 64 MB | Body, feet, face, and hands |
+| RTMPose-l COCO-WholeBody | SimCC | 288×384 | 133 | 120 MB | Body, feet, face, and hands |
 
-All models use the Halpe26 keypoint set (26 body landmarks including feet) and are licensed under Apache-2.0 by OpenMMLab.
+Halpe26 covers body and feet.
+COCO-WholeBody also includes face and hands.
+All are licensed under Apache-2.0 by OpenMMLab.
 
-Other RTMPose variants and SLEAP-exported models should work with appropriate model card configuration. If you successfully use a model not listed here, consider contributing the model card.
+The built-in YOLOX person-detector cards and the OSNet re-identification card are not trackers and do not appear in the dropdown.
+
+Other RTMPose variants should work with appropriate model card configuration.
+If you successfully use a model not listed here, consider contributing the model card.
 
 ## Troubleshooting
 
@@ -262,9 +311,11 @@ Other RTMPose variants and SLEAP-exported models should work with appropriate mo
 | Model not in dropdown | TOML not in models dir, syntax error, or missing required field | Check the terminal log on launch |
 | Few/no detections | Wrong `input_size` or threshold too high | Match `input_size` to training config; try `confidence_threshold = 0.1` |
 | Wrong keypoint positions | `[points]` indices don't match model output ordering | Check your framework's keypoint convention (COCO vs Halpe vs OpenPose differ) |
-| Model file not found | Relative path or typo | Use absolute paths in `model_path` |
+| Model file not found | Typo, or a relative path that is not under the models directory | Use an absolute path, or put the `.onnx` file in the models directory |
 
 ## Limitations
 
 !!! note "Current limitations"
-    Single-person detection with CPU inference only. GPU acceleration and multi-person tracking are not yet implemented. [Open an issue](https://github.com/mprib/caliscope/issues) if you need these.
+    The Reconstruct tab tracks one person per camera (the largest detected box).
+    Multi-person tracking and cross-camera linking are available from the scripting API; see [Cross-Camera Track Association](track_association.md).
+    For headless scripting, install `"caliscope[tracking-gpu]"` in a separate environment to try CUDA with CPU fallback.

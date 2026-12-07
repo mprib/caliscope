@@ -16,14 +16,13 @@ See [Calibration Targets](calibration_targets.md#physical-size-and-world-scale) 
 2. The Intrinsics tab will enable automatically when videos are detected
 3. On the specific camera sub-tab, confirm that the video loaded correctly
 4. Confirm by scrolling through the video that the calibration board corners are being recognized (red dots placed on them)
-5. **Option 1: Manual Board Selection**
-   1. Scroll through the calibration footage and select `Add Grid` to include the frame in your calibration data. Grid images should accumulate for all grids included in the intrinsic calibration.
-   2. When you have chosen the frames you like, click `Calibrate` to begin the calibration process.
-6. **Option 2: Autocalibrate**
-   1. Select the target number of boards for your calibration (~20 works well)
-   2. Select the percent of the board that must be identified for it to be included in the calibration data (the "Board Threshold")
-   3. Click `Autocalibrate`
-   4. The video will play and calibration data will be periodically stored. When the video finishes, calibration runs and the updated camera parameters appear in the GUI.
+5. Set **Process every** to choose the frame sampling interval (5 by default, meaning every fifth frame).
+6. Click **Calibrate** to scan the video once in order and collect the sampled frames where the detector finds corners.
+7. Caliscope selects up to 30 frames from those with at least six detected corners and uses them to calibrate the camera.
+   It first picks frames with distinct board tilt directions, then fills the remaining slots based on image coverage and pose diversity.
+
+In the results, **Image coverage** shows how much of the image the selected corners cover, and **Board orientations** counts distinct tilt directions found during selection.
+Caliscope reports insufficient tilt diversity and can still run calibration.
 
 ## Reusability
 

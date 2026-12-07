@@ -88,6 +88,8 @@ Values below are `mean ± SD` across the 13 participants (Figure 3).
 - **Floor height from low keypoints:** Relative to BioCV's force plates (`z = 0`), the lower-1st-percentile keypoint height sat +23.6 ± 5.8 mm above the plates (placing the person too low unless padded upward).
   The single-lowest-point default dipped −16.2 ± 9.9 mm below the plates (lifting the person above the floor when grounded to zero).
 
+In the current scripting API, these steps correspond to `estimate_vertical`, `CaptureVolume.scaled(Stature(...))`, and `grounded(mode=...)`.
+
 ![Board-free orienting, scaling, and ground-plane estimation across 13 participants](images/validation_world_frame.png)
 
 **Figure 3. Averaging GeoCalib vertical estimates across nine cameras reduced mean vertical error to 0.27°, whereas height-based scaling (+1.13%) and lower-1st-percentile floor estimation (+23.6 mm) showed systematic offsets.**
@@ -99,7 +101,8 @@ Boxes show interquartile range and median, whiskers span min to max, dots show i
 
 Caliscope itself is licensed under [BSD 2-Clause](https://opensource.org/license/bsd-2-clause/).
 Figures on this page are derived from the BioCV dataset (Evans et al., 2024) and fall outside the BSD-2-Clause code license.
-Optional models downloaded on first use carry their own upstream licenses:
+Optional models downloaded on first use (YOLOX, RTMPose, and GeoCalib) carry their own upstream licenses.
+Caliscope implements ByteTrack locally and lists its upstream license for attribution.
 
 | Tool / model | Role in benchmark | Upstream license |
 |---|---|---|

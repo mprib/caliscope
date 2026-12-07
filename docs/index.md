@@ -20,18 +20,20 @@ You can run the workflow in the desktop app, which visualizes each step, or from
 
 Print a ChArUco board, an ArUco marker, or a chessboard, and move it through the capture volume.
 Every camera does not need to see the target at the same time.
-Caliscope links cameras across overlapping pairwise views, so even a single marker on a sheet of paper can calibrate a wide volume.
+A single marker on a sheet of paper can calibrate a rig when it connects all the cameras through synchronized pairwise views.
 For surround rigs where cameras face each other, a double-sided board links opposing views.
 
 ## Calibrating without a target
 
-You can also calibrate camera positions from synchronized video of a person moving through the volume, using pose keypoints instead of a board (lens intrinsics must be calibrated first).
+From Python, you can also calibrate camera positions from synchronized video of a person moving through the volume, using pose keypoints instead of a board.
+This workflow requires calibrated lens intrinsics.
 The scene then supplies the world frame using estimated vertical, a known distance for scale, and the floor height.
 See the [Pose-Based Calibration guide](pose_based_calibration.md) to run this workflow from Python, or [Validation](validation.md) for benchmark results against BioCV.
+To see it run end to end on public sample video, install a tracking extra and run `caliscope demo` (see [Installation](installation.md#5-launch-from-the-command-line)).
 
 ## Output
 
-Caliscope saves the calibrated rig as `camera_array.toml` and exports an aniposelib-compatible copy (`camera_array_aniposelib.toml`) for tools such as [Pose2Sim](https://github.com/perfanalytics/pose2sim) and [anipose](https://anipose.readthedocs.io/).
+The desktop app saves the calibrated rig as `camera_array.toml` in the workspace folder and exports an aniposelib-compatible copy (`camera_array_aniposelib.toml`) for tools such as [Pose2Sim](https://github.com/perfanalytics/pose2sim) and [anipose](https://anipose.readthedocs.io/).
 
 Caliscope also includes a basic reconstruction pipeline for checking calibration quality and exporting 3D landmarks.
 For full 3D pose and biomechanical analysis, use Pose2Sim or anipose.

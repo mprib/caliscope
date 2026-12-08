@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.workflow_status import WorkspaceIssue
 from caliscope.core.workspace_paths import (
     InputPaths,
@@ -833,69 +832,6 @@ class WorkspaceGuide:
 
         return ",".join([self.expected_filename_for(cam_id) for cam_id in missing_cam_ids])
 
-    def uncalibrated_cameras(self, camera_array: CameraArray) -> str:
-        """Return comma-separated list of cameras lacking intrinsic calibration."""
-        if not camera_array.cameras:
-            return "NONE"
-
-        uncalibrated = [
-            str(cam.cam_id)
-            for cam in camera_array.cameras.values()
-            if cam.distortions is None and cam.matrix is None and cam.error is None
-        ]
-
-        return ",".join(uncalibrated) if uncalibrated else "NONE"
-
-    def intrinsic_calibration_status(self, camera_array: CameraArray) -> str:
-        """Return status of intrinsic calibration: COMPLETE or INCOMPLETE."""
-        if camera_array.all_intrinsics_calibrated() and self.all_instrinsic_mp4s_available():
-            return "COMPLETE"
-        return "INCOMPLETE"
-
-    def extrinsic_calibration_status(self, camera_array: CameraArray) -> str:
-        """Return status of extrinsic calibration: COMPLETE or INCOMPLETE."""
-        if camera_array.all_extrinsics_calibrated():
-            return "COMPLETE"
-        return "INCOMPLETE"
-
     def valid_recording_dirs(self) -> list[str]:
         """Return recording sessions ready for the extrinsic camera set."""
         return self.ready_recording_dirs(self.expected_extrinsic_cam_ids())
-
-    def valid_recording_dir_text(self) -> str:
-        """Return comma-separated list of valid recording directories."""
-        recording_dirs = self.valid_recording_dirs()
-        return ",".join(recording_dirs) if recording_dirs else "NONE"
-
-    def get_html_summary(self, camera_array: CameraArray) -> str:
-        """Provide granular summary of calibration process state."""
-        expected_cam_ids = self.expected_extrinsic_cam_ids()
-        camera_count = len(expected_cam_ids)
-        intrinsic_loc = self.intrinsic_folder() or "explicit files"
-        extrinsic_loc = self.extrinsic_folder() or "explicit files"
-        html = f"""
-            <html>
-                <head>
-                    <style>
-                        p {{
-                            text-indent: 30px;
-                        }}
-                    </style>
-                </head>
-                <body>
-                    <h4>Summary</h4>
-                    <p>    Directory: {self.workspace_dir}</p>
-                    <p>    Camera Count: {camera_count}</p>
-                    <h4>Intrinsic Calibration: {self.intrinsic_calibration_status(camera_array)}</h4>
-                    <p>    subdirectory: {intrinsic_loc}</p>
-                    <p>    missing files: {self.missing_files_in_dir(self.intrinsic_dir, expected_cam_ids)}</p>
-                    <p>    cameras needing calibration: {self.uncalibrated_cameras(camera_array)}</p>
-                    <h4>Extrinsic Calibration: {self.extrinsic_calibration_status(camera_array)}</h4>
-                    <p>    subdirectory: {extrinsic_loc}</p>
-                    <p>    missing files: {self.missing_files_in_dir(self.extrinsic_dir, expected_cam_ids)}</p>
-                    <h4>Recordings</h4>
-                    <p>    valid directories: {self.valid_recording_dir_text()}</p>
-                </body>
-            </html>
-            """
-        return html

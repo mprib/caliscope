@@ -461,7 +461,7 @@ class ImagePoints:
                 logger.info(f"filter_to_objects: dropped object_id={oid} ({n} rows)")
         return ImagePoints(self._df[mask].copy())
 
-    def for_boxes(self, boxes: BoxTracks) -> ImagePoints:
+    def filter_to_boxes(self, boxes: BoxTracks) -> ImagePoints:
         """Filter keypoints to ``boxes`` and copy ``object_id`` from ``boxes``.
 
         Joins on ``(sync_index, cam_id, track_id)`` so downstream selections
@@ -479,7 +479,7 @@ class ImagePoints:
         """
         if "track_id" not in self._df.columns or self._df["track_id"].isna().any():
             raise ValueError(
-                "ImagePoints.for_boxes requires a non-null 'track_id' column; "
+                "ImagePoints.filter_to_boxes requires a non-null 'track_id' column; "
                 "use points produced by track_objects_and_keypoints or estimate_keypoints."
             )
 
@@ -502,7 +502,7 @@ class ImagePoints:
                 mismatch = merged.loc[both_present, "frame_index"] != merged.loc[both_present, "_box_frame_index"]
                 if mismatch.any():
                     raise ValueError(
-                        "ImagePoints.for_boxes found mismatched frame_index values between points and boxes; "
+                        "ImagePoints.filter_to_boxes found mismatched frame_index values between points and boxes; "
                         "ensure both tables come from the same tracking run."
                     )
 

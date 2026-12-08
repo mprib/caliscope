@@ -739,7 +739,7 @@ def _run_demo(args: argparse.Namespace) -> None:
     print("[3/6] Calibrating camera extrinsics from the primary walking subject...", flush=True)
     t0 = time.perf_counter()
     subject_boxes = boxes.exclude_edge_boxes().primary_tracks()
-    primary_points = points.for_boxes(subject_boxes)
+    primary_points = points.filter_to_boxes(subject_boxes)
     run = calibrate_extrinsics(primary_points, unposed_cameras, constraints=None, refine_intrinsics=False)
     volume = run.capture_volume
     n_posed = len(volume.camera_array.posed_cameras)
@@ -780,12 +780,12 @@ def _run_demo(args: argparse.Namespace) -> None:
     print("[5/6] Associating all people across cameras and triangulating 3D pose...", flush=True)
     t0 = time.perf_counter()
     sampled = boxes.sample_for_association()
-    sample_points = points.for_boxes(sampled)
+    sample_points = points.filter_to_boxes(sampled)
     reid_boxes = sample_keyframe_boxes(videos, boxes)
     embeddings = extract_reidentification_embeddings(videos, encoder, reid_boxes)
     associations = associate_tracks(sample_points, volume.camera_array, boxes, embeddings)
     linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=0)
-    linked_points = points.for_boxes(linked_boxes)
+    linked_points = points.filter_to_boxes(linked_boxes)
     world_points = linked_points.triangulate(volume.camera_array)
     n_people = len(world_points.df["object_id"].unique())
     if n_people == 0 or len(world_points.df) == 0:

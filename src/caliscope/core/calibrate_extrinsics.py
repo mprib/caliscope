@@ -38,7 +38,7 @@ class CalibrationRun:
     intrinsic_estimates: tuple[IntrinsicEstimate, ...]
     synthesized_cam_ids: frozenset[int]
     dropped_static_markers: tuple[int, ...]
-    intrinsic_refinement_gated: bool
+    intrinsic_refinement_skipped: bool
 
 
 def calibrate_extrinsics(
@@ -213,10 +213,10 @@ def calibrate_extrinsics(
 
     _check_cancelled()
 
-    # Depth-ratio gate: refine intrinsics only where focal is jointly observable
+    # Depth-ratio check: refine intrinsics only where focal is jointly observable
     # in every camera. compute_depth_ratios returns NaN for a camera with too few
-    # positive-depth points; NaN >= threshold is False, so an all() check gates a
-    # degenerate camera off naturally. Do not fold this back to min() — min() over
+    # positive-depth points; NaN >= threshold is False, so an all() check skips a
+    # degenerate camera naturally. Do not fold this back to min() — min() over
     # NaN is insertion-order dependent and can let a NaN camera slip through.
     depth_ratios = compute_depth_ratios(capture_volume)
     effective_refine = (
@@ -224,10 +224,10 @@ def calibrate_extrinsics(
         and bool(depth_ratios)
         and all(r >= MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT for r in depth_ratios.values())
     )
-    intrinsic_refinement_gated = refine_intrinsics and not effective_refine
-    if intrinsic_refinement_gated:
+    intrinsic_refinement_skipped = refine_intrinsics and not effective_refine
+    if intrinsic_refinement_skipped:
         logger.warning(
-            f"Intrinsic refinement requested but gated off (need every camera >= "
+            f"Intrinsic refinement requested but skipped by depth-ratio check (need every camera >= "
             f"{MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT}). Per-camera depth ratios: {depth_ratios}"
         )
 
@@ -263,7 +263,7 @@ def calibrate_extrinsics(
         anchors=anchors,
         synthesized_cam_ids=frozenset(synthesized),
         dropped_static_markers=tuple(dropped_markers),
-        intrinsic_refinement_gated=intrinsic_refinement_gated,
+        intrinsic_refinement_skipped=intrinsic_refinement_skipped,
     )
 
 
@@ -285,7 +285,7 @@ def refresh_run(
         anchors=anchors,
         synthesized_cam_ids=previous.synthesized_cam_ids,
         dropped_static_markers=previous.dropped_static_markers,
-        intrinsic_refinement_gated=previous.intrinsic_refinement_gated,
+        intrinsic_refinement_skipped=previous.intrinsic_refinement_skipped,
     )
 
 
@@ -294,7 +294,7 @@ def _build_run(
     anchors: dict[int, tuple[float, float, float]],
     synthesized_cam_ids: frozenset[int],
     dropped_static_markers: tuple[int, ...],
-    intrinsic_refinement_gated: bool,
+    intrinsic_refinement_skipped: bool,
 ) -> CalibrationRun:
     estimates: list[IntrinsicEstimate] = []
     for cam_id, cam in capture_volume.camera_array.posed_cameras.items():
@@ -318,7 +318,7 @@ def _build_run(
         intrinsic_estimates=tuple(estimates),
         synthesized_cam_ids=synthesized_cam_ids,
         dropped_static_markers=dropped_static_markers,
-        intrinsic_refinement_gated=intrinsic_refinement_gated,
+        intrinsic_refinement_skipped=intrinsic_refinement_skipped,
     )
 
 

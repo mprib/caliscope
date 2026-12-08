@@ -53,7 +53,7 @@ Each additional camera needs at least 50 observations of points reconstructed by
 Other people can be visible, but the intended subject's bounding boxes must cover the most image area in each camera, counting each pixel once.
 
 The example detects people, links their boxes into camera-local tracks, and estimates keypoints in one pass over each video.
-It then drops boxes near the image edge, keeps the track whose boxes cover the most image area in each camera, and selects that person's existing keypoints in memory with `for_boxes()`.
+It then drops boxes near the image edge, keeps the track whose boxes cover the most image area in each camera, and selects that person's existing keypoints in memory with `filter_to_boxes()`.
 Track IDs are local to each camera.
 Calibration relies on the recording protocol to select the same person across views, because matching people across cameras needs the camera poses this workflow produces.
 Once the cameras are calibrated, [cross-camera track association](track_association.md) links every person's tracks across the rig.
@@ -131,7 +131,7 @@ box_tracks, all_points = track_objects_and_keypoints(
     min_confidence=card.confidence_threshold,
 )
 subject_boxes = box_tracks.exclude_edge_boxes().primary_tracks()
-image_points = all_points.for_boxes(subject_boxes)
+image_points = all_points.filter_to_boxes(subject_boxes)
 
 # Solve poses from unconstrained body keypoints.
 # Keep the measured intrinsics fixed.

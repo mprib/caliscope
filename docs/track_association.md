@@ -67,7 +67,7 @@ boxes, points = track_objects_and_keypoints(
 
 # 2. Select sampled keypoints in memory and extract re-identification embeddings near keyframes.
 sampled = boxes.sample_for_association()
-sample_points = points.for_boxes(sampled)
+sample_points = points.filter_to_boxes(sampled)
 reid_boxes = sample_keyframe_boxes(VIDEOS, boxes)
 embeddings = extract_reidentification_embeddings(VIDEOS, encoder, reid_boxes)
 
@@ -78,7 +78,7 @@ print(associations.unresolved)
 
 # 4. Keep and relabel keypoints for every linked person in memory.
 linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=EDGE_MARGIN_PX)
-linked_points = points.for_boxes(linked_boxes)
+linked_points = points.filter_to_boxes(linked_boxes)
 ```
 
 Association uses `sample_points` to decide cross-camera links.
@@ -87,7 +87,7 @@ It excludes boxes at or within 24 px of the image edge, keypoints below the pose
 Object 0 is the person whose boxes cover the most image area, summed across cameras.
 
 Decoding full-length videos dominates multi-pass pipelines.
-`track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.for_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
+`track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.filter_to_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
 `sample_keyframe_boxes` chooses boxes near video keyframes so `extract_reidentification_embeddings` can seek directly to those frames instead of decoding every frame again.
 These boxes need not match the association sample, because re-identification uses one mean embedding per track.
 The separate `track_objects` and `estimate_keypoints` functions remain available when you only need one stage.

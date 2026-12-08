@@ -196,14 +196,14 @@ Build them from the same board definition you used for tracking.
 Two keyword arguments matter most:
 
 - `refine_intrinsics` (default `True`): re-estimate each camera's focal length and leading distortion jointly with the poses.
-  Refinement is subject to the [depth-ratio gate](extrinsic_calibration_reference.md#the-depth-ratio-gate): if any camera saw the target over too narrow a depth range, refinement is disabled for the whole rig.
+  Refinement is subject to the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check): if any camera saw the target over too narrow a near-far depth range, refinement is disabled for the whole rig.
 - `filter_percentile` (default `2.5`): the worst percentage of observations removed per camera between the two optimization passes.
 
 The returned `CalibrationRun` carries the calibrated volume plus diagnostics:
 
 ```python
 run.capture_volume  # the calibrated CaptureVolume
-run.intrinsic_refinement_gated  # True if refinement was requested but gated off
+run.intrinsic_refinement_skipped  # True if refinement was requested but skipped by the depth-ratio check
 run.synthesized_cam_ids  # cameras whose intrinsics started from a blind guess
 run.intrinsic_estimates  # initial vs recovered f, k1, k2 per camera
 run.dropped_static_markers  # static markers excluded for moving (ArUco path)
@@ -211,7 +211,7 @@ run.dropped_static_markers  # static markers excluded for moving (ArUco path)
 
 Per-camera near/far depth ratios are available via `compute_depth_ratios(run.capture_volume)` (`from caliscope.core.scale_accuracy import compute_depth_ratios`).
 
-Check `intrinsic_refinement_gated` when you expected refinement: a `True` here with poor results usually means the target was not moved toward and away from the cameras enough.
+Check `intrinsic_refinement_skipped` when you expected refinement: a `True` here with poor results usually means the target was not moved toward and away from the cameras enough.
 
 `calibrate_extrinsics` accepts a `progress` callback (`progress=lambda pct, msg: print(pct, msg)`); it runs silently by default.
 
@@ -230,7 +230,7 @@ volume = volume.optimize(strict=False)
 `optimize` runs bundle adjustment.
 Both return new `CaptureVolume` instances (the originals are unchanged).
 Reach for this when you want a nonstandard sequence, for example extra filter passes or intermediate inspection.
-Otherwise prefer `calibrate_extrinsics`, which adds the robust loss, the depth-ratio gate, and the static-marker guard.
+Otherwise prefer `calibrate_extrinsics`, which adds the robust loss, the depth-ratio check, and the static-marker guard.
 
 ## Step 6: Align to object coordinates
 
@@ -420,11 +420,11 @@ box_tracks, all_points = track_objects_and_keypoints(
     min_confidence=pose_tracker.card.confidence_threshold,
 )
 subject_boxes = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
-image_points = all_points.for_boxes(subject_boxes)
+image_points = all_points.filter_to_boxes(subject_boxes)
 ```
 
 `track_objects_and_keypoints` decodes each video once and returns boxes and keypoints for every track.
-`for_boxes` keeps the keypoints whose box is in `subject_boxes` and copies each box's `object_id` onto them, in memory.
+`filter_to_boxes` keeps the keypoints whose box is in `subject_boxes` and copies each box's `object_id` onto them, in memory.
 Before that step, every keypoint carries its track's negative (unlinked) `object_id`.
 
 To estimate keypoints only in selected boxes, run tracking first and reread the videos for keypoint inference:
@@ -458,7 +458,7 @@ When the tracker detects nothing, `track_objects`, `track_objects_and_keypoints`
 No source gaps are filled.
 `extract_image_points` and `extract_image_points_multicam` raise `CalibrationError` when the tracker detects nothing.
 See [pose-based calibration](pose_based_calibration.md) for model setup, recording assumptions and the complete workflow.
-To link several people across calibrated cameras, see [cross-camera track association](track_association.md), which also covers `sample_keyframe_boxes` and `for_boxes` on association samples.
+To link several people across calibrated cameras, see [cross-camera track association](track_association.md), which also covers `sample_keyframe_boxes` and `filter_to_boxes` on association samples.
 
 ## Triangulate with calibrated cameras
 
@@ -504,7 +504,7 @@ Repeated observations from one camera count as one view.
 | `frame_time` | Time of the moment in seconds, when known |
 
 Person tracking gives each camera-local track a negative `object_id` until it is linked across cameras.
-`primary_tracks` (with `for_boxes` or `estimate_keypoints`) or `associate_tracks` with `apply_associations` assigns non-negative IDs.
+`primary_tracks` (with `filter_to_boxes` or `estimate_keypoints`) or `associate_tracks` with `apply_associations` assigns non-negative IDs.
 Triangulation and calibration use only rows with a non-negative `object_id`.
 
 ## Calibrating without intrinsics (experimental)

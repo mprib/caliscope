@@ -253,15 +253,15 @@ class TestCleanSceneProduction:
         assert status is not None
         assert status.bound_warnings == ()
         assert set(compute_depth_ratios(result.capture_volume)) == posed_ids
-        # Ring geometry: depth ratio ~1.29 < 2.0 gate, so refinement is gated off.
-        assert result.intrinsic_refinement_gated
+        # Ring geometry: depth ratio ~1.29 < 2.0 check, so refinement is skipped.
+        assert result.intrinsic_refinement_skipped
 
         assert len(result.intrinsic_estimates) == len(posed_ids)
         for est in result.intrinsic_estimates:
             true_cam = clean_case.scene.camera_array.cameras[est.cam_id]
             assert true_cam.matrix is not None
             f_true = float(true_cam.matrix[0, 0])
-            # Refinement was gated off, so f is untouched from the provided value:
+            # Refinement was skipped, so f is untouched from the provided value:
             # recovered and initial both equal ground truth exactly.
             assert est.f_recovered == f_true
             assert est.f_initial == f_true
@@ -313,8 +313,8 @@ class TestRigidConstraintsProduction:
         assert rmse_mm < 2.0, f"rigidity RMSE {rmse_mm:.3f}mm > 2.0mm"
 
     def test_static_markers_survive(self, rigid_case: Case) -> None:
-        # Wand geometry: depth ratio >= 2.25 >= 2.0 gate, so refinement runs.
-        assert not rigid_case.run.result.intrinsic_refinement_gated
+        # Wand geometry: depth ratio >= 2.25 >= 2.0 check, so refinement runs.
+        assert not rigid_case.run.result.intrinsic_refinement_skipped
         assert rigid_case.run.result.dropped_static_markers == ()
         world_df = rigid_case.run.result.capture_volume.world_points.df
         for marker_id in (2, 3, 4, 5):

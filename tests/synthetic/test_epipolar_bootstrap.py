@@ -150,11 +150,11 @@ class TestFourCameraEpipolar:
 
     def test_intrinsics_untouched(self, four_cam_case: Case) -> None:
         # Real intrinsics were supplied (not blind), so nothing was synthesized.
-        # The box's depth ratio (~1.2) is below the 2.0 refinement gate, so
+        # The box's depth ratio (~1.2) is below the 2.0 refinement check, so
         # intrinsics are left exactly as provided.
         result = four_cam_case.run.result
         assert result.synthesized_cam_ids == frozenset()
-        assert result.intrinsic_refinement_gated
+        assert result.intrinsic_refinement_skipped
         for est in result.intrinsic_estimates:
             assert est.f_recovered == est.f_initial
 

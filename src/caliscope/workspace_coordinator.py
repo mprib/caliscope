@@ -147,9 +147,10 @@ def _scan_input_source(
 
 def _scan_workspace_snapshot(workspace_dir: Path, inputs: InputPaths) -> _WorkspaceSnapshot:
     """Pure off-thread scan of all workspace inputs. Touches zero Qt objects."""
-    intrinsic_dir = workspace_dir / "calibration" / "intrinsic"
-    extrinsic_dir = workspace_dir / "calibration" / "extrinsic"
-    recording_dir = workspace_dir / "recordings"
+    guide = WorkspaceGuide(workspace_dir, inputs)
+    intrinsic_dir = guide.intrinsic_dir
+    extrinsic_dir = guide.extrinsic_dir
+    recording_dir = guide.recording_dir
 
     intrinsic = _scan_input_source(inputs.intrinsic, intrinsic_dir, check_timestamps=False)
     extrinsic = _scan_input_source(inputs.extrinsic, extrinsic_dir, check_timestamps=True)
@@ -298,14 +299,14 @@ class WorkspaceCoordinator(QObject):
         super().__init__()
         self.workspace = normalize_workspace_dir(workspace_dir)
 
-        # Initialize settings and workspace guide first so repositories route
-        # outputs through WorkspaceGuide.
-        self.settings_repository = ProjectSettingsRepository(self.workspace / "project_settings.toml")
-        self.camera_repository = CameraArrayRepository(self.workspace / "camera_array.toml")
+        # Initialize workspace guide first so repositories route paths through WorkspaceGuide.
+        logger.info("Building workspace guide")
+        self.workspace_guide = WorkspaceGuide(self.workspace)
+        self.settings_repository = ProjectSettingsRepository(self.workspace_guide.project_settings_path)
+        self.camera_repository = CameraArrayRepository(self.workspace_guide.camera_array_path)
 
         inputs = self.settings_repository.get_input_paths(self.workspace)
-        logger.info("Building workspace guide")
-        self.workspace_guide = WorkspaceGuide(self.workspace, inputs)
+        self.workspace_guide.inputs = inputs
 
         # Safely ensure default input directories exist only for non-overridden sources
         if inputs.intrinsic is None:
@@ -1228,7 +1229,7 @@ class WorkspaceCoordinator(QObject):
 
     def _persist_capture_volume_files(self, capture_volume: CaptureVolume) -> None:
         """Persist CaptureVolume snapshot files and aniposelib export to disk."""
-        aniposelib_path = self.workspace / "camera_array_aniposelib.toml"
+        aniposelib_path = self.workspace_guide.aniposelib_camera_array_path
         try:
             self.capture_volume_repository.save(capture_volume)
             logger.info("CaptureVolume persisted to disk")

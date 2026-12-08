@@ -72,6 +72,11 @@ class WorkspaceGuide:
         self.workspace_dir = normalize_workspace_dir(workspace_dir)
         self.inputs = inputs if inputs is not None else InputPaths()
 
+        # Root workspace files
+        self.project_settings_path = self.workspace_dir / "project_settings.toml"
+        self.camera_array_path = self.workspace_dir / "camera_array.toml"
+        self.aniposelib_camera_array_path = self.workspace_dir / "camera_array_aniposelib.toml"
+
         # Default workspace directories
         self.calibration_dir = Path(self.workspace_dir, "calibration")
         self.targets_dir = Path(self.workspace_dir, "calibration", "targets")
@@ -99,9 +104,22 @@ class WorkspaceGuide:
         """Directory where reconstruction artifacts for a recording session live."""
         return self.recordings_output_dir / session_name / tracker_name
 
+    @staticmethod
+    def recording_xyz_filename(tracker_name: str) -> str:
+        """Filename for the primary 3D xyz CSV output of a tracker."""
+        return f"xyz_{tracker_name}.csv"
+
     def recording_xyz_path(self, session_name: str, tracker_name: str) -> Path:
         """Path to the primary 3D xyz CSV output for a recording session."""
-        return self.recording_output_dir(session_name, tracker_name) / f"xyz_{tracker_name}.csv"
+        return self.recording_output_dir(session_name, tracker_name) / self.recording_xyz_filename(tracker_name)
+
+    def recording_xy_path(self, session_name: str, tracker_name: str) -> Path:
+        """Path to the 2D xy CSV output for a recording session."""
+        return self.recording_output_dir(session_name, tracker_name) / f"xy_{tracker_name}.csv"
+
+    def recording_camera_array_path(self, session_name: str, tracker_name: str) -> Path:
+        """Path to the snapshot camera_array.toml saved with a recording reconstruction."""
+        return self.recording_output_dir(session_name, tracker_name) / "camera_array.toml"
 
     # -------------------------------------------------------------------------
     # Path formatting & folder resolution

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, Qt
-from PySide6.QtGui import QDesktopServices, QKeyEvent
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from caliscope.gui.widgets.link_label import LinkLabel
@@ -26,7 +26,6 @@ class FolderLink(LinkLabel):
         super().__init__(font_size_px=11, parent=parent)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setText(text)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.clicked.connect(self._open_folder)
@@ -51,13 +50,6 @@ class FolderLink(LinkLabel):
             self.setToolTip("Folder unavailable")
         else:
             self.setToolTip(f"Folder unavailable: {folder}")
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self._open_folder()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     def _open_folder(self) -> None:
         """Open the current target only while it remains an existing folder."""

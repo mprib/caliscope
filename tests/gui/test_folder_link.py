@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
 from caliscope.gui.widgets.folder_link import FolderLink
+from caliscope.gui.widgets.link_label import LinkLabel
 
 
 def test_folder_link_opens_current_existing_folder(tmp_path: Path, qapp, monkeypatch) -> None:
@@ -65,3 +66,23 @@ def test_folder_link_does_not_open_target_deleted_after_setup(tmp_path: Path, qa
     QTest.mouseClick(link, Qt.MouseButton.LeftButton)
 
     assert opened == []
+
+
+def test_link_label_keyboard_focus_and_activation(qapp) -> None:
+    link = LinkLabel()
+    link.setText("Open calibration")
+    clicks: list[int] = []
+    link.clicked.connect(lambda: clicks.append(1))
+    link.show()
+
+    assert link.focusPolicy() == Qt.FocusPolicy.StrongFocus
+
+    QTest.keyClick(link, Qt.Key.Key_Return)
+    QTest.keyClick(link, Qt.Key.Key_Enter)
+    QTest.keyClick(link, Qt.Key.Key_Space)
+    assert len(clicks) == 3
+
+    link.setEnabled(False)
+    QTest.keyClick(link, Qt.Key.Key_Return)
+    QTest.keyClick(link, Qt.Key.Key_Space)
+    assert len(clicks) == 3

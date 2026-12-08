@@ -1,4 +1,4 @@
-"""Tests for single-pass tracking, ImagePoints.for_boxes, keyframe box sampling, and track-mean Re-ID."""
+"""Tests for single-pass tracking, ImagePoints.filter_to_boxes, keyframe box sampling, and track-mean Re-ID."""
 
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def test_box_tracks_rejects_duplicate_cam_sync_track() -> None:
         BoxTracks(pd.DataFrame(rows))
 
 
-def test_image_points_for_boxes_filters_and_relabels() -> None:
+def test_image_points_filter_to_boxes_filters_and_relabels() -> None:
     boxes = BoxTracks(
         pd.DataFrame(
             [
@@ -113,29 +113,29 @@ def test_image_points_for_boxes_filters_and_relabels() -> None:
         )
     )
 
-    selected = points.for_boxes(boxes)
+    selected = points.filter_to_boxes(boxes)
     assert len(selected.df) == 2
     assert set(selected.df["object_id"].tolist()) == {0}
     assert set(selected.df["sync_index"].tolist()) == {0, 1}
 
 
-def test_image_points_for_boxes_validation_and_empty_preservation() -> None:
+def test_image_points_filter_to_boxes_validation_and_empty_preservation() -> None:
     boxes = BoxTracks(pd.DataFrame([_box_row(sync_index=0, cam_id=0, frame_index=0, track_id=1, object_id=0)]))
 
     # Missing track_id raises ValueError.
     no_track = ImagePoints(pd.DataFrame([_point_row()]).drop(columns=["track_id"]))
     with pytest.raises(ValueError, match="track_id"):
-        no_track.for_boxes(boxes)
+        no_track.filter_to_boxes(boxes)
 
     # Mismatched non-null frame_index raises ValueError.
     bad_frame = ImagePoints(pd.DataFrame([_point_row(sync_index=0, cam_id=0, frame_index=99, track_id=1)]))
     with pytest.raises(ValueError, match="frame_index"):
-        bad_frame.for_boxes(boxes)
+        bad_frame.filter_to_boxes(boxes)
 
     # Empty boxes preserves optional columns.
     points = ImagePoints(pd.DataFrame([_point_row()]))
     empty_boxes = BoxTracks(boxes.df.iloc[0:0].copy())
-    empty_out = points.for_boxes(empty_boxes)
+    empty_out = points.filter_to_boxes(empty_boxes)
     assert empty_out.df.empty
     assert {"track_id", "confidence", "frame_index"}.issubset(empty_out.df.columns)
 

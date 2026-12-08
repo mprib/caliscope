@@ -288,9 +288,12 @@ def associate_tracks(
 ) -> TrackAssociations:
     """Link camera-local tracks into cross-camera objects with fixed extrinsics.
 
-    unlinked_points and reidentification_embeddings come from the same sampled
-    boxes (BoxTracks.sample_for_association), through estimate_keypoints and
-    extract_reidentification_embeddings. boxes are the full-rate boxes.
+    unlinked_points typically come from sampled association boxes
+    (BoxTracks.sample_for_association), either via ImagePoints.filter_to_boxes
+    on single-pass points or via estimate_keypoints. reidentification_embeddings
+    are averaged per track and can come from any boxes of the same tracking run
+    (typically sample_keyframe_boxes or sample_for_association). boxes are the
+    full-rate boxes.
 
     At each sampled moment the boxes are matched across cameras. Two boxes can
     match when their keypoints lie near each other's epipolar lines, as a
@@ -311,8 +314,8 @@ def associate_tracks(
     Raises:
         ValueError: if track_id is missing or null, if any row is already
             linked (object_id >= 0), if points name a (cam_id, track_id)
-            absent from boxes, or if no embedding belongs to a sampled box of
-            the points.
+            absent from boxes, or if reidentification_embeddings have no
+            usable embedding matching both the points' tracks and boxes.
         CalibrationError: if a camera in the points lacks intrinsics, or if
             fewer than two cameras in the points have extrinsics. The message
             points at bootstrap_extrinsics.

@@ -151,7 +151,7 @@ class TestRefreshRun:
             assert est_orig.k1_initial == est_new.k1_initial
 
         assert refreshed.synthesized_cam_ids == original.synthesized_cam_ids
-        assert refreshed.intrinsic_refinement_gated == original.intrinsic_refinement_gated
+        assert refreshed.intrinsic_refinement_skipped == original.intrinsic_refinement_skipped
 
 
 def _image_points_with_objects(object_ids: list[int], back_z: float = 0.006) -> ImagePoints:

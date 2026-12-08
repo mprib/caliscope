@@ -55,7 +55,7 @@ run = calibrate_extrinsics(
 )
 volume = run.capture_volume
 
-if run.intrinsic_refinement_gated:
+if run.intrinsic_refinement_skipped:
     print("Intrinsic refinement was disabled because the recording lacked depth variation.")
 
 print_extrinsic_report(volume)

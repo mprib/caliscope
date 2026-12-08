@@ -1,6 +1,6 @@
 # Extrinsic Calibration Reference
 
-This page covers the mechanics behind extrinsic calibration: intrinsic refinement, the depth-ratio gate, skipping intrinsic calibration, and quality metrics.
+This page covers the mechanics behind extrinsic calibration: intrinsic refinement, the depth-ratio check, skipping intrinsic calibration, and quality metrics.
 For the step-by-step workflow, see [Extrinsic Calibration](extrinsic_calibration.md).
 
 ## Intrinsic Refinement
@@ -18,21 +18,21 @@ Uncheck the box to lock your provided intrinsics when you trust a careful prior 
 Fisheye cameras are excluded from refinement.
 The equidistant distortion model stays locked during bundle adjustment regardless of the checkbox.
 
-## The Depth-Ratio Gate
+## Depth-Ratio Check
 
 A target at 3 meters with a 50mm lens produces the same image as a target at 6 meters with a 100mm lens.
 If the target stays at roughly the same distance throughout the capture, the solver cannot separate focal length from target distance.
 Moving the target toward and away from the cameras breaks this ambiguity.
 
-After an initial extrinsics-only optimization, Caliscope computes a depth ratio for every posed camera, including fisheye cameras.
+After an initial extrinsics-only optimization, Caliscope checks the near-far depth ratio for every posed camera, including fisheye cameras.
 For each camera, Caliscope uses all non-static reconstructed points, regardless of which cameras observed them.
 It transforms those points into camera coordinates and divides the 95th percentile by the 5th percentile of their positive `Z` values.
 Refinement requires at least one ratio, and every ratio must be at least 2.0.
-A posed camera with fewer than two positive depths yields an undefined ratio and blocks refinement for the rig.
+A posed camera with fewer than two positive depths yields an undefined ratio and prevents refinement for the rig.
 
-The gate controls the robust and final optimization passes in `calibrate_extrinsics()`, even when the checkbox is checked.
-When the gate blocks requested refinement, the log records the per-camera ratios and `CalibrationRun.intrinsic_refinement_gated` is `True`.
-The GUI's later filter-and-reoptimize action passes the checkbox setting directly to `CaptureVolume.optimize()` without rerunning the depth gate.
+This check controls the robust and final optimization passes in `calibrate_extrinsics()`, even when the checkbox is checked.
+When the check skips requested refinement, the log records the per-camera ratios and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
+The GUI's later filter-and-reoptimize action passes the checkbox setting directly to `CaptureVolume.optimize()` without rerunning the depth-ratio check.
 
 ## Skipping Intrinsic Calibration
 
@@ -44,10 +44,10 @@ For each pinhole camera missing its camera matrix or distortion coefficients, Ca
 The principal point, tangential distortion, and k3 stay at their assumed values during refinement.
 
 PnP initialization with guessed intrinsics requires known target geometry.
-Caliscope attempts to refine those guesses only if the [depth-ratio gate](#the-depth-ratio-gate) passes.
+Caliscope attempts to refine those guesses only if the [depth-ratio check](#depth-ratio-check) passes.
 A mixed rig can include fisheye cameras with prior [intrinsic calibration](intrinsic_calibration.md).
-If the gate blocks refinement, the guesses can remain in the result.
-Check the calibration log or `CalibrationRun.intrinsic_refinement_gated` to see whether the gate blocked the requested refinement.
+If the check skips refinement, the guesses can remain in the result.
+Check the calibration log or `CalibrationRun.intrinsic_refinement_skipped` to see whether requested refinement was skipped.
 
 For the file layout, see [Project Setup](project_setup.md#extrinsic-only-projects).
 

@@ -214,7 +214,7 @@ def track_objects_and_keypoints(
     Decoding video is the dominant cost on long recordings. Running detection,
     tracking, and pose estimation in a single pass avoids decoding the videos
     again for calibration, track association, and triangulation; filter and
-    relabel the returned points in memory with ``points.for_boxes(subset)``.
+    relabel the returned points in memory with ``points.filter_to_boxes(subset)``.
 
     Both ``boxes`` and ``points`` carry matching unlinked negative
     ``object_id``s per ``(cam_id, track_id)``.

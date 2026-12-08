@@ -424,7 +424,7 @@ def track_objects_and_keypoints(
     ``object_id``s per ``(cam_id, track_id)``. Downstream stages
     (``primary_tracks()``, ``sample_for_association()``,
     ``apply_associations()``) can then filter and relabel ``points`` in memory
-    via ``points.for_boxes(subset)`` without re-decoding video or re-running
+    via ``points.filter_to_boxes(subset)`` without re-decoding video or re-running
     pose inference.
     """
     boxes, points = _track_pass(

@@ -59,8 +59,8 @@ Pick the smallest dictionary that holds all your marker IDs.
 Markers are **mobile** by default (carried through the volume) or **static** (`static = true`, fixed in the scene).
 
 Static markers anchor the reconstruction: Caliscope treats their corners as shared 3D points across all frames.
-If you skip intrinsic calibration or refine intrinsics, sweep a mobile marker toward and away from the cameras to provide the depth variation the solver needs (see [the depth-ratio gate](extrinsic_calibration_reference.md#the-depth-ratio-gate)).
-The gate excludes static points, so a static-only set cannot pass it.
+If you skip intrinsic calibration or refine intrinsics, sweep a mobile marker toward and away from the cameras to provide the depth variation the solver needs (see [the depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check)).
+The check excludes static points, so a static-only set cannot pass it.
 
 Two rules:
 

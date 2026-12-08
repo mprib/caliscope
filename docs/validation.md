@@ -1,7 +1,7 @@
 # Validation
 
 Caliscope v0.12.0 was compared against the Qualisys-aligned reference calibration supplied with the [BioCV Motion Capture Dataset](https://doi.org/10.15125/BATH-01258) (Evans et al., 2024).
-This page summarizes how closely Caliscope's board and markerless calibrations agree with BioCV's reference cameras.
+This page summarizes how closely Caliscope's board and pose-based calibrations agree with BioCV's reference cameras.
 This includes the core camera pose extrinsic calibration, as well as board-free orientation, scaling, and floor-height steps.
 
 !!! note "Manuscript in preparation"
@@ -11,9 +11,9 @@ This includes the core camera pose extrinsic calibration, as well as board-free 
 ## Benchmark setup
 
 The comparison used 13 participants from the BioCV dataset recorded with nine synchronized cameras across 116 trials (walking, running, submaximal and maximal countermovement jumping, and hopping).
-Each participant's marker-free walk in a straight line through the capture volume supplied the markerless calibration input, and their marker-wearing walk served as the held-out walking test.
+Each participant's marker-free walk in a straight line through the capture volume supplied the pose-based calibration input, and their marker-wearing walk served as the held-out walking test.
 
-To isolate camera placement from lens calibration and pose-detector noise, all three rigs (BioCV's reference, Caliscope board, and Caliscope markerless) used BioCV's fixed lens intrinsics.
+To isolate camera placement from lens calibration and pose-detector noise, all three rigs (BioCV's reference, Caliscope board, and Caliscope pose-based) used BioCV's fixed lens intrinsics.
 Participants were tracked using [YOLOX-M](https://github.com/Megvii-BaseDetection/YOLOX) for person detection and bounding boxes (Ge et al., 2021), [ByteTrack](https://github.com/ifzhang/ByteTrack) to join bounding boxes across frames (Zhang et al., 2022), and [RTMPose-m Halpe26](https://github.com/open-mmlab/mmpose) for 2D keypoint detection (Jiang et al., 2023).
 Every fourth frame of the original 200 Hz recording was sampled.
 
@@ -21,29 +21,29 @@ Figure 1 shows how the two Caliscope workflows were built and placed into BioCV'
 
 - **Board calibration** solved for camera poses and metric scale from BioCV's supplied 2D observations of a rigid 9 × 10 circle grid.
   To place compared camera rigs in a common reference frame, triangulated board points from BioCV and Caliscope were aligned via a single rotation and translation.
-- **Markerless calibration** solved for camera poses from one straight-line walk per participant.
-  Scale was set from BioCV's longest inter-camera distance, and a single rotation and translation aligned 12 joint trajectories from the BioCV and Caliscope markerless camera rigs.
+- **Pose-based calibration** solved for camera poses from one straight-line walk per participant.
+  Scale was set from BioCV's longest inter-camera distance, and a single rotation and translation aligned 12 joint trajectories from the BioCV and Caliscope pose-based camera rigs.
 
 
-![Comparing Caliscope board and markerless calibration workflows with BioCV](images/validation_calibration_overview.svg)
+![Comparing Caliscope board and pose-based calibration workflows with BioCV](images/validation_calibration_overview.svg)
 
-**Figure 1. How Caliscope's board and markerless calibrations were built and aligned to BioCV.**
+**Figure 1. How Caliscope's board and pose-based calibrations were built and aligned to BioCV.**
 In the board workflow (A), known spacing on BioCV's 9 × 10 circle grid fixes metric scale from supplied 2D board observations, and one rigid transform aligns the triangulated board points to BioCV.
-In the markerless workflow (B), camera poses estimated from one marker-free walk are scaled by BioCV's longest inter-camera distance, and one rigid transform aligns 12 joint trajectories from that walk to BioCV.
+In the pose-based workflow (B), camera poses estimated from one marker-free walk are scaled by BioCV's longest inter-camera distance, and one rigid transform aligns 12 joint trajectories from that walk to BioCV.
 
 ## Camera geometry and 3D reconstructed motion
 
 Camera poses tell you where each camera sits and where it points.
 What matters for motion analysis is where the body lands in 3D and what angles its joints make, so both are reported below.
 
-Because the markerless calibration came from a person walking in a straight line down the lab walkway, we report 3D trajectory differences along three fixed room axes: **forward/backward** along that walkway (BioCV Y), **left/right** across it (BioCV X), and **vertical** from the floor (BioCV Z).
+Because the pose-based calibration came from a person walking in a straight line down the lab walkway, we report 3D trajectory differences along three fixed room axes: **forward/backward** along that walkway (BioCV Y), **left/right** across it (BioCV X), and **vertical** from the floor (BioCV Z).
 Keeping those axes separate prevents errors along the walk direction from hiding in an overall average.
 
 Values in the table are `median [min, max]` of the 13 participant means.
 Camera differences were averaged across all nine cameras per participant.
 Trajectory offsets cover six bilateral joints (ankle, knee, hip, shoulder, elbow, and wrist), and 3D joint angles were calculated directly between adjacent limb segments (ankle, knee, hip, shoulder, and elbow) on all held-out frames where both calibrations produced a 3D point.
 
-| Difference from BioCV | Board | Markerless (one walk) |
+| Difference from BioCV | Board | Pose-based (one walk) |
 |---|---:|---:|
 | **Camera geometry** | | |
 |  Camera centre (mm) | 0.76 [0.29, 1.89] | 29.1 [14.3, 51.5] |
@@ -56,7 +56,7 @@ Trajectory offsets cover six bilateral joints (ankle, knee, hip, shoulder, elbow
 
 Board calibration matched BioCV closely: median camera-centre difference was 0.76 mm (largest participant mean 1.89 mm), trajectory medians stayed within 0.7 mm on every axis, and joint angles agreed to 0.09° RMS.
 
-Markerless calibration from one walk placed cameras a median of 29.1 mm from BioCV, with nearly all of the position error along the forward/backward (walkway) axis.
+Pose-based calibration from one walk placed cameras a median of 29.1 mm from BioCV, with nearly all of the position error along the forward/backward (walkway) axis.
 Across trials and joints, every participant's mean stayed within 0.26° for joint angles and within 3.2 mm left/right and vertically.
 Individual activities and joints could be larger (for example, the median ankle angle difference during marker-free running was 0.89° RMS).
 
@@ -67,18 +67,18 @@ A potential reason is that one straight walk keeps most 2D keypoints in a narrow
 
 ![Walkway offset across 13 participants](images/validation_walkway_offset.png)
 
-**Figure 2. Board calibration stayed close to BioCV along the walkway, whereas single-walk markerless calibration shifted positions along the walkway axis (Y) depending on location while keeping body configuration intact.**
+**Figure 2. Board calibration stayed close to BioCV along the walkway, whereas single-walk pose-based calibration shifted positions along the walkway axis (Y) depending on location while keeping body configuration intact.**
 (A) Side view of one exemplar walking trial at three instants (#1 to #3), with the dotted line showing the pelvis path and boxes marking the leading foot.
 (B) Leading foot at each instant, centred on the BioCV foot.
 (C) Signed offset (Caliscope minus BioCV, averaged over 12 joints) across all 13 participants: thin lines are 0.7 m running medians for each participant, bold lines are cohort medians where at least six participants contribute, and circles mark instants #1 to #3 from the exemplar trial.
 
 Lower 2D reprojection error did not mean better 3D camera geometry.
-In every activity, markerless calibration reprojected held-out keypoints 0.13 to 0.33 pixels more closely than BioCV despite its 29.1 mm camera-centre difference.
+In every activity, pose-based calibration reprojected held-out keypoints 0.13 to 0.33 pixels more closely than BioCV despite its 29.1 mm camera-centre difference.
 Reprojection checks how well 3D points project back into the images; verifying 3D rig geometry requires an independent reference.
 
 ## Orienting, scaling, and setting floor height without a board
 
-Without a calibration board, a markerless capture volume has no built-in vertical axis, physical scale, or floor height.
+Without a calibration board, a pose-based capture volume has no built-in vertical axis, physical scale, or floor height.
 We tested Caliscope's three board-free steps separately on the marker-free walks triangulated directly with BioCV's cameras (`+Z` vertical, `z = 0` at the force plates).
 Values below are `mean ± SD` across the 13 participants (Figure 3).
 

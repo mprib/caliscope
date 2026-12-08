@@ -34,7 +34,7 @@ The result is saved to `outputs/extrinsic/capture_volume/`, including `camera_ar
 An aniposelib-compatible export (`camera_array_aniposelib.toml`) is written to the workspace root for tools like [Pose2Sim](https://github.com/perfanalytics/pose2sim).
 
 The GUI's **Refine intrinsics during calibration** checkbox is off by default when all cameras have calibrated intrinsics.
-See [Extrinsic Calibration Reference](extrinsic_calibration_reference.md) for details on refinement and the depth-ratio gate.
+See [Extrinsic Calibration Reference](extrinsic_calibration_reference.md) for details on refinement and the depth-ratio check.
 
 ### 4. Filter and re-optimize
 

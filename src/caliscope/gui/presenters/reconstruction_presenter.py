@@ -388,10 +388,9 @@ class ReconstructionPresenter(QObject):
     @property
     def historical_camera_array_path(self) -> Path | None:
         """Path to camera_array.toml in current selection's output folder."""
-        output_path = self.xyz_output_path
-        if output_path is None:
+        if not self._selected_recording or not self._selected_tracker:
             return None
-        return output_path.parent / "camera_array.toml"
+        return self._workspace_guide.recording_camera_array_path(self._selected_recording, self._selected_tracker)
 
     @property
     def camera_array_for_visualization(self) -> CameraArray:
@@ -750,8 +749,10 @@ class ReconstructionPresenter(QObject):
 
         tracker = tracker_registry.create(tracker_name)
         tracker_dir = self._workspace_guide.recording_output_dir(request.recording_name, tracker_name)
+        camera_array_path = self._workspace_guide.recording_camera_array_path(request.recording_name, tracker_name)
+        xy_path = self._workspace_guide.recording_xy_path(request.recording_name, tracker_name)
         tracker_dir.mkdir(parents=True, exist_ok=True)
-        camera_array.to_toml(tracker_dir / "camera_array.toml")
+        camera_array.to_toml(camera_array_path)
 
         save_overlay = bool(self._project_settings and self._project_settings.get_save_tracked_points_video())
         save_xy = bool(self._project_settings and self._project_settings.get_save_xy_points())
@@ -795,7 +796,7 @@ class ReconstructionPresenter(QObject):
                 return None
 
             if save_xy:
-                image_points.to_csv(tracker_dir / f"xy_{tracker_name}.csv")
+                image_points.to_csv(xy_path)
 
             # Stage 2: Triangulation (80-100%), from the in-memory points (no read-back)
             handle.report_progress(85, "Stage 2: Triangulating 3D points")
@@ -915,7 +916,8 @@ class ReconstructionPresenter(QObject):
     def _on_reconstruction_complete(self, result: object) -> None:
         """Handle successful reconstruction."""
         assert isinstance(result, Path)
-        output_path = result / f"xyz_{self._selected_tracker}.csv"
+        assert self._selected_tracker is not None
+        output_path = result / self._workspace_guide.recording_xyz_filename(self._selected_tracker)
         logger.info(f"Reconstruction complete: {output_path}")
 
         self.reconstruction_complete.emit(output_path)

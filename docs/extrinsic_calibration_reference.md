@@ -25,13 +25,13 @@ If the target stays at roughly the same distance throughout the capture, the sol
 Moving the target toward and away from the cameras breaks this ambiguity.
 
 After an initial extrinsics-only optimization, Caliscope checks the near-far depth ratio for every posed camera, including fisheye cameras.
-For each camera, Caliscope uses all non-static reconstructed points, regardless of which cameras observed them.
-It transforms those points into camera coordinates and divides the 95th percentile by the 5th percentile of their positive `Z` values.
+For each camera, Caliscope transforms all reconstructed world points into camera coordinates and keeps positive `Z` values.
+Moving points set the baseline near-far range from their 5th and 95th percentiles, and static markers expand that range with their minimum and maximum depths.
 Refinement requires at least one ratio, and every ratio must be at least 2.0.
 A posed camera with fewer than two positive depths yields an undefined ratio and prevents refinement for the rig.
 
 This check controls the robust and final optimization passes in `calibrate_extrinsics()`, even when the checkbox is checked.
-When the check skips requested refinement, the log records the per-camera ratios and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
+When the check skips requested refinement, the Extrinsics quality summary displays a warning banner listing the cameras below the threshold, the Cameras table keeps their source as `locked`, the log records the per-camera ratios, and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
 The GUI's later filter-and-reoptimize action passes the checkbox setting directly to `CaptureVolume.optimize()` without rerunning the depth-ratio check.
 
 ## Skipping Intrinsic Calibration
@@ -47,7 +47,7 @@ PnP initialization with guessed intrinsics requires known target geometry.
 Caliscope attempts to refine those guesses only if the [depth-ratio check](#depth-ratio-check) passes.
 A mixed rig can include fisheye cameras with prior [intrinsic calibration](intrinsic_calibration.md).
 If the check skips refinement, the guesses can remain in the result.
-Check the calibration log or `CalibrationRun.intrinsic_refinement_skipped` to see whether requested refinement was skipped.
+The Extrinsics quality summary displays a warning banner when this happens, and scripting callers can inspect `CalibrationRun.intrinsic_refinement_skipped` or the calibration log.
 
 For the file layout, see [Project Setup](project_setup.md#extrinsic-only-projects).
 

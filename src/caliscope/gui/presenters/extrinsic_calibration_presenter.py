@@ -23,6 +23,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 
 from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.core.calibrate_extrinsics import (
+    MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT,
     CalibrationRun,
     calibrate_extrinsics,
     refresh_run,
@@ -795,7 +796,7 @@ class ExtrinsicCalibrationPresenter(QObject):
             elif cam_id in synthesized_ids:
                 source = "estimated"
             elif cam_id in anchors:
-                source = "refined" if self._refine_intrinsics else "locked"
+                source = "refined" if (self._refine_intrinsics and not run.intrinsic_refinement_skipped) else "locked"
                 f_init, k1_init, k2_init = anchors[cam_id]
                 delta_f = f_px - f_init
                 delta_k1 = k1 - k1_init
@@ -860,7 +861,12 @@ class ExtrinsicCalibrationPresenter(QObject):
             )
         return rows
 
-    def _build_warnings(self, status: OptimizationStatus | None, run: CalibrationRun | None) -> list[str]:
+    def _build_warnings(
+        self,
+        status: OptimizationStatus | None,
+        run: CalibrationRun | None,
+        depth_ratios: dict[int, float] | None = None,
+    ) -> list[str]:
         """Build warning strings from optimization status and calibration run."""
         warnings: list[str] = []
         if status is not None and not status.converged:
@@ -869,6 +875,15 @@ class ExtrinsicCalibrationPresenter(QObject):
         if status is not None:
             for bw in status.bound_warnings:
                 warnings.append(f"Camera {bw.cam_id}: {bw.parameter} hit {bw.bound} bound at {bw.value:.1f}")
+
+        if run is not None and run.intrinsic_refinement_skipped:
+            threshold = MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT
+            low = [(cid, r) for cid, r in sorted((depth_ratios or {}).items()) if np.isnan(r) or r < threshold]
+            if low:
+                details = ", ".join(f"cam {cid} ({'n/a' if np.isnan(r) else f'{r:.2f}x'})" for cid, r in low)
+                warnings.append(f"Intrinsic refinement skipped (depth ratio below {threshold:.1f}x: {details})")
+            else:
+                warnings.append(f"Intrinsic refinement skipped (depth ratio below {threshold:.1f}x)")
 
         if run is not None and run.dropped_static_markers:
             ids_str = ", ".join(str(m) for m in run.dropped_static_markers)
@@ -893,7 +908,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         depth_ratios = compute_depth_ratios(cv)
         camera_rows = self._build_camera_rows(cv, depth_ratios)
         marker_rows = self._build_marker_rows(scale_report)
-        warnings = self._build_warnings(status, run)
+        warnings = self._build_warnings(status, run, depth_ratios)
 
         moving_pct, static_pct = scale_report.split_relative_rmse_pct
         has_pairs = len(scale_report.frame_errors) > 0

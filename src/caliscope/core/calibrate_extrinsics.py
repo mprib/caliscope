@@ -39,6 +39,7 @@ class CalibrationRun:
     synthesized_cam_ids: frozenset[int]
     dropped_static_markers: tuple[int, ...]
     intrinsic_refinement_skipped: bool
+    depth_ratios: tuple[tuple[int, float], ...] = ()
 
 
 def calibrate_extrinsics(
@@ -264,16 +265,20 @@ def calibrate_extrinsics(
         synthesized_cam_ids=frozenset(synthesized),
         dropped_static_markers=tuple(dropped_markers),
         intrinsic_refinement_skipped=intrinsic_refinement_skipped,
+        depth_ratios=tuple(sorted(depth_ratios.items())),
     )
 
 
 def refresh_run(
     previous: CalibrationRun,
     capture_volume: CaptureVolume,
+    *,
+    intrinsic_refinement_skipped: bool | None = None,
 ) -> CalibrationRun:
     """Rebuild the run around a re-optimized capture volume.
 
-    Preserved: initial anchors, synthesized_cam_ids, dropped markers.
+    Preserved: initial anchors, synthesized_cam_ids, dropped markers, gate-time
+    depth ratios (and intrinsic_refinement_skipped unless overridden).
     Recomputed: intrinsic estimates.
     """
     anchors: dict[int, tuple[float, float, float]] = {}
@@ -285,7 +290,12 @@ def refresh_run(
         anchors=anchors,
         synthesized_cam_ids=previous.synthesized_cam_ids,
         dropped_static_markers=previous.dropped_static_markers,
-        intrinsic_refinement_skipped=previous.intrinsic_refinement_skipped,
+        intrinsic_refinement_skipped=(
+            previous.intrinsic_refinement_skipped
+            if intrinsic_refinement_skipped is None
+            else intrinsic_refinement_skipped
+        ),
+        depth_ratios=previous.depth_ratios,
     )
 
 
@@ -295,6 +305,7 @@ def _build_run(
     synthesized_cam_ids: frozenset[int],
     dropped_static_markers: tuple[int, ...],
     intrinsic_refinement_skipped: bool,
+    depth_ratios: tuple[tuple[int, float], ...] = (),
 ) -> CalibrationRun:
     estimates: list[IntrinsicEstimate] = []
     for cam_id, cam in capture_volume.camera_array.posed_cameras.items():
@@ -319,6 +330,7 @@ def _build_run(
         synthesized_cam_ids=synthesized_cam_ids,
         dropped_static_markers=dropped_static_markers,
         intrinsic_refinement_skipped=intrinsic_refinement_skipped,
+        depth_ratios=depth_ratios,
     )
 
 

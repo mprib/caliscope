@@ -239,6 +239,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         # rather than a hardcoded literal, so the two can't diverge.
         self._refine_intrinsics: bool = self.refine_intrinsics
         self._task_handle: TaskHandle | None = None
+        self._pending_reoptimize_refined: bool = False
         self._filter_summary: str | None = None
 
         # Pre-loaded image points for initial coverage display
@@ -719,7 +720,17 @@ class ExtrinsicCalibrationPresenter(QObject):
 
     def _on_reoptimization_completed(self, capture_volume: CaptureVolume) -> None:
         """Handle successful filter re-optimization completion."""
-        self._set_capture_volume(capture_volume)
+        refined_intrinsics = self._pending_reoptimize_refined
+        self._pending_reoptimize_refined = False
+        if self._calibration_run is not None and refined_intrinsics:
+            refreshed = refresh_run(
+                self._calibration_run,
+                capture_volume,
+                intrinsic_refinement_skipped=False,
+            )
+            self._set_capture_volume(capture_volume, run=refreshed)
+        else:
+            self._set_capture_volume(capture_volume)
         self._task_handle = None
 
         # Same ordering rationale as _on_calibration_completed: announce before
@@ -739,6 +750,7 @@ class ExtrinsicCalibrationPresenter(QObject):
     def _on_calibration_failed(self, exc_type: str, message: str) -> None:
         """Handle calibration failure."""
         logger.error(f"Calibration failed: {exc_type}: {message}")
+        self._pending_reoptimize_refined = False
         self._task_handle = None
         self._filter_summary = None
         self.calibration_failed.emit(f"{exc_type}: {message}")
@@ -748,6 +760,7 @@ class ExtrinsicCalibrationPresenter(QObject):
     def _on_calibration_cancelled(self) -> None:
         """Handle calibration cancellation."""
         logger.info("Calibration cancelled")
+        self._pending_reoptimize_refined = False
         self._task_handle = None
         self._filter_summary = None
         self._emit_state_changed()
@@ -796,7 +809,12 @@ class ExtrinsicCalibrationPresenter(QObject):
             elif cam_id in synthesized_ids:
                 source = "estimated"
             elif cam_id in anchors:
-                source = "refined" if (self._refine_intrinsics and not run.intrinsic_refinement_skipped) else "locked"
+                is_fisheye = cam is not None and cam.fisheye
+                source = (
+                    "refined"
+                    if (self._refine_intrinsics and not run.intrinsic_refinement_skipped and not is_fisheye)
+                    else "locked"
+                )
                 f_init, k1_init, k2_init = anchors[cam_id]
                 delta_f = f_px - f_init
                 delta_k1 = k1 - k1_init
@@ -878,7 +896,8 @@ class ExtrinsicCalibrationPresenter(QObject):
 
         if run is not None and run.intrinsic_refinement_skipped:
             threshold = MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT
-            low = [(cid, r) for cid, r in sorted((depth_ratios or {}).items()) if np.isnan(r) or r < threshold]
+            gate_ratios = dict(run.depth_ratios) if run.depth_ratios else (depth_ratios or {})
+            low = [(cid, r) for cid, r in sorted(gate_ratios.items()) if np.isnan(r) or r < threshold]
             if low:
                 details = ", ".join(f"cam {cid} ({'n/a' if np.isnan(r) else f'{r:.2f}x'})" for cid, r in low)
                 warnings.append(f"Intrinsic refinement skipped (depth ratio below {threshold:.1f}x: {details})")
@@ -1125,6 +1144,7 @@ class ExtrinsicCalibrationPresenter(QObject):
             return
 
         refine = self.refine_intrinsics
+        self._pending_reoptimize_refined = refine
 
         def worker(token: CancellationToken, handle: TaskHandle) -> CaptureVolume:
             handle.report_progress(10, "Running optimization")

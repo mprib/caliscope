@@ -210,10 +210,12 @@ def compute_depth_ratios(capture_volume: "CaptureVolume") -> dict[int, float]:
     """Per cam_id: far/near depth ratio of world points in that camera's frame.
 
     Moving points use p95(z)/p5(z) to resist single-frame outliers. Static
-    marker world points (STATIC_SYNC_INDEX) expand the near/far envelope via
-    min(z)/max(z) so a small number of far-field static anchors are not
-    swamped by many moving observations. Non-positive depths are excluded.
-    Cameras with < 2 valid depths map to float('nan').
+    marker world points (STATIC_SYNC_INDEX) observed by a camera expand that
+    camera's near/far envelope via min(z)/max(z) so a small number of
+    far-field static anchors are not swamped by many moving observations,
+    while unobserved static markers near a camera cannot falsely inflate its
+    ratio. Non-finite and non-positive depths are excluded. Cameras with < 2
+    valid depths map to float('nan').
     """
     from caliscope.core.point_data import STATIC_SYNC_INDEX
 
@@ -222,16 +224,42 @@ def compute_depth_ratios(capture_volume: "CaptureVolume") -> dict[int, float]:
         return {cam_id: float("nan") for cam_id in capture_volume.camera_array.posed_cameras}
 
     is_static = world_df["sync_index"] == STATIC_SYNC_INDEX
-    moving_pts = world_df.loc[~is_static, ["x_coord", "y_coord", "z_coord"]].to_numpy()
-    static_pts = world_df.loc[is_static, ["x_coord", "y_coord", "z_coord"]].to_numpy()
+    moving_pts = world_df.loc[~is_static, ["x_coord", "y_coord", "z_coord"]].to_numpy(dtype=np.float64)
+    moving_pts = moving_pts[np.all(np.isfinite(moving_pts), axis=1)]
+    static_df = world_df.loc[is_static, ["object_id", "keypoint_id", "x_coord", "y_coord", "z_coord"]]
+    if not static_df.empty:
+        finite_static = np.all(
+            np.isfinite(static_df[["x_coord", "y_coord", "z_coord"]].to_numpy(dtype=np.float64)), axis=1
+        )
+        static_df = static_df.loc[finite_static]
+
+    # Per-camera observed (object_id, keypoint_id) pairs for static markers.
+    observed_static_by_cam: dict[int, NDArray[np.float64]] = {}
+    if not static_df.empty:
+        static_oids = set(static_df["object_id"].tolist())
+        img_df = capture_volume.image_points.df
+        static_obs = img_df[img_df["object_id"].isin(static_oids)][
+            ["cam_id", "object_id", "keypoint_id"]
+        ].drop_duplicates()
+        if not static_obs.empty:
+            merged = static_obs.merge(static_df, on=["object_id", "keypoint_id"], how="inner")
+            for cam_key, group in merged.groupby("cam_id"):
+                observed_static_by_cam[int(str(cam_key))] = group[["x_coord", "y_coord", "z_coord"]].to_numpy(
+                    dtype=np.float64
+                )
 
     ratios: dict[int, float] = {}
     for cam_id, cam in capture_volume.camera_array.posed_cameras.items():
         assert cam.rotation is not None and cam.translation is not None
         z_moving = (cam.rotation @ moving_pts.T).T[:, 2] + cam.translation[2] if len(moving_pts) else np.empty(0)
-        z_moving = z_moving[z_moving > 0]
-        z_static = (cam.rotation @ static_pts.T).T[:, 2] + cam.translation[2] if len(static_pts) else np.empty(0)
-        z_static = z_static[z_static > 0]
+        z_moving = z_moving[np.isfinite(z_moving) & (z_moving > 0)]
+
+        cam_static_pts = observed_static_by_cam.get(cam_id)
+        if cam_static_pts is not None and len(cam_static_pts):
+            z_static = (cam.rotation @ cam_static_pts.T).T[:, 2] + cam.translation[2]
+            z_static = z_static[np.isfinite(z_static) & (z_static > 0)]
+        else:
+            z_static = np.empty(0)
 
         if len(z_moving) + len(z_static) < 2:
             ratios[cam_id] = float("nan")

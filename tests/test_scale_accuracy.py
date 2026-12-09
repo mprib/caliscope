@@ -591,7 +591,11 @@ def test_volumetric_scale_report_empty_join_preserves_static_object_ids():
     assert report.static_object_ids == frozenset({7})
 
 
-def _make_depth_volume(world_rows: list[dict]) -> CaptureVolume:
+def _make_depth_volume(
+    world_rows: list[dict],
+    *,
+    unobserved_static_object_ids: set[int] | None = None,
+) -> CaptureVolume:
     """Build a minimal CaptureVolume with a single camera at origin looking along +Z."""
     cam = CameraData(
         cam_id=0,
@@ -601,27 +605,27 @@ def _make_depth_volume(world_rows: list[dict]) -> CaptureVolume:
         rotation=np.eye(3),
         translation=np.zeros(3),
     )
-    first = world_rows[0]
+    excluded = unobserved_static_object_ids or set()
     static_ids = frozenset(r["object_id"] for r in world_rows if r["sync_index"] == STATIC_SYNC_INDEX)
-    img_df = pd.DataFrame(
-        [
-            {
-                "sync_index": 0 if first["sync_index"] == STATIC_SYNC_INDEX else first["sync_index"],
-                "cam_id": 0,
-                "object_id": first["object_id"],
-                "keypoint_id": first["keypoint_id"],
-                "img_loc_x": 320.0,
-                "img_loc_y": 240.0,
-                "obj_loc_x": np.nan,
-                "obj_loc_y": np.nan,
-                "obj_loc_z": np.nan,
-            }
-        ]
-    )
+    img_rows = [
+        {
+            "sync_index": 0 if r["sync_index"] == STATIC_SYNC_INDEX else r["sync_index"],
+            "cam_id": 0,
+            "object_id": r["object_id"],
+            "keypoint_id": r["keypoint_id"],
+            "img_loc_x": 320.0,
+            "img_loc_y": 240.0,
+            "obj_loc_x": np.nan,
+            "obj_loc_y": np.nan,
+            "obj_loc_z": np.nan,
+        }
+        for r in world_rows
+        if not (r["sync_index"] == STATIC_SYNC_INDEX and r["object_id"] in excluded)
+    ]
     constraints = ConstraintSet(distances=(), static_object_ids=static_ids) if static_ids else None
     return CaptureVolume(
         camera_array=CameraArray({0: cam}),
-        image_points=ImagePoints(img_df),
+        image_points=ImagePoints(pd.DataFrame(img_rows)),
         world_points=WorldPoints(pd.DataFrame(world_rows)),
         constraints=constraints,
     )
@@ -752,3 +756,72 @@ def test_compute_depth_ratios_static_only_and_too_few_points():
         },
     ]
     assert np.isnan(compute_depth_ratios(_make_depth_volume(one_positive_one_behind))[0])
+
+
+def test_compute_depth_ratios_ignores_unobserved_static_marker():
+    """A static marker not observed by a camera cannot falsely inflate that camera's ratio."""
+    moving_rows = [
+        {
+            "sync_index": i,
+            "object_id": 1,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 3.0 + (i / 99.0),
+            "frame_time": float(i),
+        }
+        for i in range(100)
+    ]
+    # Static marker barely in front of cam 0 (z=0.05m), but unobserved by cam 0.
+    unobserved_static = [
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 77,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 0.05,
+            "frame_time": 0.0,
+        }
+    ]
+    baseline = compute_depth_ratios(_make_depth_volume(moving_rows))[0]
+    with_unobserved = compute_depth_ratios(
+        _make_depth_volume(moving_rows + unobserved_static, unobserved_static_object_ids={77})
+    )[0]
+    assert with_unobserved == pytest.approx(baseline)
+
+
+def test_compute_depth_ratios_ignores_non_finite_depths():
+    """Non-finite depths (inf) are excluded before counting or taking extrema."""
+    rows = [
+        {
+            "sync_index": 0,
+            "object_id": 1,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 3.0,
+            "frame_time": 0.0,
+        },
+        {
+            "sync_index": 1,
+            "object_id": 1,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 3.6,
+            "frame_time": 1.0,
+        },
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 99,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": float("inf"),
+            "frame_time": 0.0,
+        },
+    ]
+    ratio = compute_depth_ratios(_make_depth_volume(rows))[0]
+    assert np.isfinite(ratio)
+    assert ratio < 2.0

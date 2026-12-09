@@ -25,13 +25,13 @@ If the target stays at roughly the same distance throughout the capture, the sol
 Moving the target toward and away from the cameras breaks this ambiguity.
 
 After an initial extrinsics-only optimization, Caliscope checks the near-far depth ratio for every posed camera, including fisheye cameras.
-For each camera, Caliscope transforms all reconstructed world points into camera coordinates and keeps positive `Z` values.
-Moving points set the baseline near-far range from their 5th and 95th percentiles, and static markers expand that range with their minimum and maximum depths.
+For each camera, Caliscope transforms reconstructed world points into camera coordinates and keeps finite positive `Z` values.
+Moving points set the baseline near-far range from their 5th and 95th percentiles, and static markers observed by that camera expand that range with their minimum and maximum depths (or define the full range in static-only scenes).
 Refinement requires at least one ratio, and every ratio must be at least 2.0.
-A posed camera with fewer than two positive depths yields an undefined ratio and prevents refinement for the rig.
+A posed camera with fewer than two finite positive depths yields an undefined ratio and prevents refinement for the rig.
 
 This check controls the robust and final optimization passes in `calibrate_extrinsics()`, even when the checkbox is checked.
-When the check skips requested refinement, the Extrinsics quality summary displays a warning banner listing the cameras below the threshold, the Cameras table keeps their source as `locked`, the log records the per-camera ratios, and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
+Because the check applies to the whole rig, when it skips requested refinement the Extrinsics quality summary displays a warning banner listing the cameras below the threshold (or with an undefined ratio), the Cameras table keeps provided intrinsics as `locked` and synthesized intrinsics as `estimated`, the log records the per-camera ratios, and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
 The GUI's later filter-and-reoptimize action passes the checkbox setting directly to `CaptureVolume.optimize()` without rerunning the depth-ratio check.
 
 ## Skipping Intrinsic Calibration

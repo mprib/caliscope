@@ -282,33 +282,65 @@ def _normalize_rotation_deg(angle_deg: float) -> int:
     return 0 if rounded == 0 else rounded
 
 
-def read_display_rotation(stream: VideoStream) -> int:
+def _decode_display_matrix(raw_matrix: bytes | bytearray | memoryview) -> int | None:
+    """Decode a 36-byte FFmpeg display matrix into CCW degrees in (-180, 180]."""
+    if len(raw_matrix) != 36:
+        return None
+    mat = struct.unpack("=9i", raw_matrix)
+    scale_x = math.hypot(mat[0], mat[3])
+    scale_y = math.hypot(mat[1], mat[4])
+    if scale_x <= 0 or scale_y <= 0:
+        return None
+    rot = -math.degrees(math.atan2(mat[1] / scale_y, mat[0] / scale_x))
+    return _normalize_rotation_deg(rot)
+
+
+def read_display_rotation(stream: VideoStream, *, probe_path: Path | None = None) -> int:
     """Read container display rotation in degrees (CCW to display upright).
 
     Matches FFmpeg's ``av_display_rotation_get`` convention (e.g. ``-90`` for
     portrait iPhone HEVC stored in landscape). Checks the stream's
-    ``display_matrix`` coded side data first and falls back to the legacy
-    ``rotate`` stream metadata tag. Returns ``0`` when unrotated.
+    ``display_matrix`` coded side data first (PyAV >= 19.0), falls back to the
+    legacy ``rotate`` stream metadata tag, and on PyAV < 19.0 (where
+    ``coded_side_data`` is absent) probes the first decoded frame's
+    ``DISPLAYMATRIX`` side data when ``probe_path`` is provided. Returns ``0``
+    when unrotated.
     """
-    coded_side_data = getattr(stream.codec_context, "coded_side_data", None)
-    if isinstance(coded_side_data, Mapping):
-        raw_matrix = coded_side_data.get("display_matrix")
-        if isinstance(raw_matrix, (bytes, bytearray, memoryview)) and len(raw_matrix) == 36:
-            mat = struct.unpack("=9i", raw_matrix)
-            scale_x = math.hypot(mat[0], mat[3])
-            scale_y = math.hypot(mat[1], mat[4])
-            if scale_x > 0 and scale_y > 0:
-                rot = -math.degrees(math.atan2(mat[1] / scale_y, mat[0] / scale_x))
-                return _normalize_rotation_deg(rot)
+    has_coded_side_data = hasattr(stream.codec_context, "coded_side_data")
+    if has_coded_side_data:
+        coded_side_data = stream.codec_context.coded_side_data
+        if isinstance(coded_side_data, Mapping):
+            raw_matrix = coded_side_data.get("display_matrix")
+            if isinstance(raw_matrix, (bytes, bytearray, memoryview)):
+                decoded = _decode_display_matrix(raw_matrix)
+                if decoded is not None:
+                    return decoded
 
     rotate_tag = stream.metadata.get("rotate")
     if rotate_tag is not None:
         try:
+            angle = float(rotate_tag)
+        except ValueError:
+            angle = float("nan")
+        if math.isfinite(angle):
             # Legacy FFmpeg `rotate` metadata stores clockwise degrees; negate to match
             # av_display_rotation_get's counter-clockwise convention.
-            return _normalize_rotation_deg(-float(rotate_tag))
-        except ValueError:
-            pass
+            return _normalize_rotation_deg(-angle)
+
+    if not has_coded_side_data and probe_path is not None:
+        try:
+            with av.open(str(probe_path)) as probe_container:
+                if probe_container.streams.video:
+                    probe_stream = probe_container.streams.video[0]
+                    first_frame = next(probe_container.decode(probe_stream), None)
+                    if first_frame is not None:
+                        side_data = first_frame.side_data.get("DISPLAYMATRIX")
+                        if side_data is not None:
+                            decoded = _decode_display_matrix(bytes(side_data))
+                            if decoded is not None:
+                                return decoded
+        except Exception:
+            logger.debug(f"Could not probe first-frame DISPLAYMATRIX for {probe_path}", exc_info=True)
 
     return 0
 
@@ -400,7 +432,7 @@ def read_video_properties(source_path: Path) -> VideoProperties:
 
         width = stream.width
         height = stream.height
-        display_rotation = read_display_rotation(stream)
+        display_rotation = read_display_rotation(stream, probe_path=source_path)
 
         return VideoProperties(
             fps=fps,

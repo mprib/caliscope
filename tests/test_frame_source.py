@@ -161,6 +161,8 @@ class TestDisplayRotation:
             stream.width = 64
             stream.height = 48
             stream.pix_fmt = "yuv420p"
+            if not hasattr(stream, "set_display_rotation"):
+                pytest.skip("PyAV version does not support stream.set_display_rotation")
             stream.set_display_rotation(-90)
             for _ in range(2):
                 frame = av.VideoFrame.from_ndarray(np.zeros((48, 64, 3), dtype=np.uint8), format="bgr24")
@@ -173,8 +175,12 @@ class TestDisplayRotation:
             with FrameSource.from_path(video_path, cam_id=0) as source:
                 assert source.display_rotation == -90
                 assert source.size == (64, 48)
+            # Reopening the same path should not spam the warning again.
+            with FrameSource.from_path(video_path, cam_id=0) as source2:
+                assert source2.display_rotation == -90
 
-        assert any("display rotation (-90 deg)" in rec.message for rec in caplog.records)
+        rotation_warnings = [rec for rec in caplog.records if "display rotation (-90 deg)" in rec.message]
+        assert len(rotation_warnings) == 1
 
     def test_unrotated_video_does_not_warn(self, caplog: pytest.LogCaptureFixture) -> None:
         import logging

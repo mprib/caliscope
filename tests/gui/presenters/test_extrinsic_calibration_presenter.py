@@ -285,13 +285,24 @@ def test_intrinsic_refinement_skipped_surfaces_warning_and_locked_source(qapp, t
         dropped_static_markers=(),
         intrinsic_estimates=estimates,
         intrinsic_refinement_skipped=True,
+        depth_ratios=((0, 1.4), (1, 2.5), (2, float("nan"))),
     )
     presenter._on_calibration_completed(skipped_run)
 
     assert len(emitted) == 1
     data = emitted[-1]
-    assert any("Intrinsic refinement skipped" in w and "2.0x" in w for w in data.warnings)
+    assert any(
+        "Intrinsic refinement skipped" in w and "cam 0 (1.40x)" in w and "cam 2 (n/a)" in w for w in data.warnings
+    )
+    assert not any("cam 1" in w for w in data.warnings)
     assert all(row.source == "locked" for row in data.camera_rows)
+
+    # Filter-and-reoptimize with refine_intrinsics=True clears the skipped banner and updates labels.
+    presenter._pending_reoptimize_refined = True
+    presenter._on_reoptimization_completed(cv)
+    data_reopt = emitted[-1]
+    assert not any("Intrinsic refinement skipped" in w for w in data_reopt.warnings)
+    assert all(row.source == "refined" for row in data_reopt.camera_rows)
 
     applied_run = CalibrationRun(
         capture_volume=cv,

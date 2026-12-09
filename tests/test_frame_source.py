@@ -146,6 +146,52 @@ class TestInvalidInput:
             FrameSource(TEST_VIDEO_DIR, 999)
 
 
+class TestDisplayRotation:
+    """Container display rotation metadata is exposed and logged as a warning."""
+
+    def test_rotated_video_exposes_rotation_and_warns(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+        import logging
+
+        import av
+        import numpy as np
+
+        video_path = tmp_path / "iphone_hevc_style.mp4"
+        with av.open(str(video_path), "w") as out:
+            stream = out.add_stream("libx264", rate=30)
+            stream.width = 64
+            stream.height = 48
+            stream.pix_fmt = "yuv420p"
+            if not hasattr(stream, "set_display_rotation"):
+                pytest.skip("PyAV version does not support stream.set_display_rotation")
+            stream.set_display_rotation(-90)
+            for _ in range(2):
+                frame = av.VideoFrame.from_ndarray(np.zeros((48, 64, 3), dtype=np.uint8), format="bgr24")
+                for pkt in stream.encode(frame):
+                    out.mux(pkt)
+            for pkt in stream.encode():
+                out.mux(pkt)
+
+        with caplog.at_level(logging.WARNING, logger="caliscope.recording.frame_source"):
+            with FrameSource.from_path(video_path, cam_id=0) as source:
+                assert source.display_rotation == -90
+                assert source.size == (64, 48)
+            # Reopening the same path should not spam the warning again.
+            with FrameSource.from_path(video_path, cam_id=0) as source2:
+                assert source2.display_rotation == -90
+
+        rotation_warnings = [rec for rec in caplog.records if "display rotation (-90 deg)" in rec.message]
+        assert len(rotation_warnings) == 1
+
+    def test_unrotated_video_does_not_warn(self, caplog: pytest.LogCaptureFixture) -> None:
+        import logging
+
+        with caplog.at_level(logging.WARNING, logger="caliscope.recording.frame_source"):
+            with FrameSource(TEST_VIDEO_DIR, TEST_CAM_ID) as source:
+                assert source.display_rotation == 0
+
+        assert not any("display rotation" in rec.message for rec in caplog.records)
+
+
 if __name__ == "__main__":
     """Debug harness for running tests with debugpy."""
     from pathlib import Path

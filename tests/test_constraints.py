@@ -80,6 +80,41 @@ def test_constraint_set_from_marker_set_with_center_link():
     )
 
 
+def test_constraint_set_from_marker_set_mixed_corner_and_center_links():
+    """Corner and center DistanceLinks compile together into distances and centroid_distances."""
+    markers = {
+        0: ArucoMarker(0, 0.2),
+        1: ArucoMarker(1, 0.2),
+        2: ArucoMarker(2, 0.2, static=True),
+        3: ArucoMarker(3, 0.2, static=True),
+    }
+    corner_link = DistanceLink(marker_a=0, corner_a=1, marker_b=1, corner_b=3, distance_m=0.45)
+    center_link = DistanceLink(marker_a=2, marker_b=3, distance_m=1.25)
+    ms = ArucoMarkerSet(
+        dictionary=cv2.aruco.DICT_4X4_50,
+        markers=markers,
+        links=(corner_link, center_link),
+    )
+    cs = ConstraintSet.from_marker_set(ms)
+
+    assert len(cs.distances) == 4 * 6 + 1  # 24 intra + 1 corner link
+    cross_corner = [d for d in cs.distances if d.object_id_a != d.object_id_b]
+    assert cross_corner == [
+        DistanceConstraint(
+            object_id_a=0,
+            keypoint_id_a=1,
+            object_id_b=1,
+            keypoint_id_b=3,
+            distance=0.45,
+            sigma=0.002,
+        )
+    ]
+    assert cs.centroid_distances == (
+        CentroidDistanceConstraint(object_id_a=2, object_id_b=3, distance=1.25, sigma=0.005),
+    )
+    assert cs.static_object_ids == frozenset({2, 3})
+
+
 def test_constraint_set_sigma_defaulting():
     """Explicit link sigma_m wins; otherwise corner links default to sigma_m
     and center links default to center_sigma_m (from_marker_set parameters).

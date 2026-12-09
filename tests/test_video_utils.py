@@ -99,6 +99,80 @@ class TestReadVideoDimensions:
         assert container.closed
 
 
+def _write_rotated_mp4(path: Path, rotation_deg: int) -> None:
+    import av
+    import numpy as np
+
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=30)
+        stream.width = 64
+        stream.height = 48
+        stream.pix_fmt = "yuv420p"
+        if rotation_deg != 0:
+            if not hasattr(stream, "set_display_rotation"):
+                pytest.skip("PyAV version does not support stream.set_display_rotation")
+            stream.set_display_rotation(rotation_deg)
+        for _ in range(3):
+            frame = av.VideoFrame.from_ndarray(np.zeros((48, 64, 3), dtype=np.uint8), format="bgr24")
+            for pkt in stream.encode(frame):
+                out.mux(pkt)
+        for pkt in stream.encode():
+            out.mux(pkt)
+
+
+class TestDisplayRotation:
+    @pytest.mark.parametrize(
+        ("written_deg", "expected_deg"),
+        [(0, 0), (90, 90), (-90, -90), (180, 180), (270, -90)],
+    )
+    def test_read_video_properties_reports_display_rotation(
+        self, tmp_path: Path, written_deg: int, expected_deg: int
+    ) -> None:
+        video_path = tmp_path / f"rot_{written_deg}.mp4"
+        _write_rotated_mp4(video_path, written_deg)
+
+        props = read_video_properties(video_path)
+        assert props["size"] == (64, 48)
+        assert props["display_rotation"] == expected_deg
+
+    def test_first_frame_fallback_when_coded_side_data_absent(self, tmp_path: Path) -> None:
+        """Simulates PyAV < 19.0 (no coded_side_data) falling back to first-frame DISPLAYMATRIX."""
+        from types import SimpleNamespace
+
+        from caliscope.recording.video_utils import read_display_rotation
+
+        video_path = tmp_path / "rot_neg90.mp4"
+        _write_rotated_mp4(video_path, -90)
+
+        fake_stream = SimpleNamespace(codec_context=SimpleNamespace(), metadata={})
+        assert read_display_rotation(fake_stream, probe_path=video_path) == -90  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("rotate_tag", "expected_deg"),
+        [
+            ("90", -90),
+            ("-90", 90),
+            ("180", 180),
+            ("270", 90),
+            ("0", 0),
+            ("inf", 0),
+            ("-inf", 0),
+            ("nan", 0),
+            ("bad", 0),
+        ],
+    )
+    def test_legacy_rotate_metadata_tag_fallback(self, rotate_tag: str, expected_deg: int) -> None:
+        """Legacy clockwise rotate tag negates to CCW degrees and ignores non-finite/invalid values."""
+        from types import SimpleNamespace
+
+        from caliscope.recording.video_utils import read_display_rotation
+
+        fake_stream = SimpleNamespace(
+            codec_context=SimpleNamespace(coded_side_data={}), metadata={"rotate": rotate_tag}
+        )
+        assert read_display_rotation(fake_stream) == expected_deg  # type: ignore[arg-type]
+
+
 if __name__ == "__main__":
     debug_dir = Path(__file__).parent / "tmp"
     debug_dir.mkdir(parents=True, exist_ok=True)

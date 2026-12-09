@@ -128,6 +128,8 @@ def test_open_extract_tab_follows_extrinsic_videos(coordinator: WorkspaceCoordin
     assert _camera_card_ids(tab) == [0, 1]
 
     coordinator.poll_workspace_now()
+    # Wait for background thumbnail readers to close video handles before unlinking (Windows WinError 32).
+    qtbot.waitUntil(lambda: coordinator.task_manager.active_task_count == 0)
     (extrinsic / "cam_1.mp4").unlink()
     coordinator.poll_workspace_now()
 

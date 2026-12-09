@@ -11,6 +11,7 @@ from caliscope.core.point_data import STATIC_SYNC_INDEX, ImagePoints, WorldPoint
 from caliscope.core.scale_accuracy import (
     FrameScaleError,
     VolumetricScaleReport,
+    compute_depth_ratios,
     compute_frame_scale_error,
 )
 
@@ -588,3 +589,166 @@ def test_volumetric_scale_report_empty_join_preserves_static_object_ids():
     report = cv.volumetric_scale_report
     assert report.frame_errors == ()
     assert report.static_object_ids == frozenset({7})
+
+
+def _make_depth_volume(world_rows: list[dict]) -> CaptureVolume:
+    """Build a minimal CaptureVolume with a single camera at origin looking along +Z."""
+    cam = CameraData(
+        cam_id=0,
+        size=(640, 480),
+        matrix=np.array([[500.0, 0.0, 320.0], [0.0, 500.0, 240.0], [0.0, 0.0, 1.0]]),
+        distortions=np.zeros(5),
+        rotation=np.eye(3),
+        translation=np.zeros(3),
+    )
+    first = world_rows[0]
+    static_ids = frozenset(r["object_id"] for r in world_rows if r["sync_index"] == STATIC_SYNC_INDEX)
+    img_df = pd.DataFrame(
+        [
+            {
+                "sync_index": 0 if first["sync_index"] == STATIC_SYNC_INDEX else first["sync_index"],
+                "cam_id": 0,
+                "object_id": first["object_id"],
+                "keypoint_id": first["keypoint_id"],
+                "img_loc_x": 320.0,
+                "img_loc_y": 240.0,
+                "obj_loc_x": np.nan,
+                "obj_loc_y": np.nan,
+                "obj_loc_z": np.nan,
+            }
+        ]
+    )
+    constraints = ConstraintSet(distances=(), static_object_ids=static_ids) if static_ids else None
+    return CaptureVolume(
+        camera_array=CameraArray({0: cam}),
+        image_points=ImagePoints(img_df),
+        world_points=WorldPoints(pd.DataFrame(world_rows)),
+        constraints=constraints,
+    )
+
+
+def test_compute_depth_ratios_static_far_mobile_near_passes_gate():
+    """Mobile markers at 3-4m plus a far static marker at 8m pass the 2.0 depth-ratio check."""
+    from caliscope.core.calibrate_extrinsics import MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT
+
+    # 100 mobile points across 3.0..4.0m (moving-only ratio ~1.3 < 2.0)
+    moving_rows = [
+        {
+            "sync_index": i,
+            "object_id": 1,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 3.0 + (i / 99.0),
+            "frame_time": float(i),
+        }
+        for i in range(100)
+    ]
+    # 4 corners of a single static marker on a far wall at 8.0m
+    static_rows = [
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 99,
+            "keypoint_id": kp,
+            "x_coord": 0.1 * (kp % 2),
+            "y_coord": 0.1 * (kp // 2),
+            "z_coord": 8.0,
+            "frame_time": 0.0,
+        }
+        for kp in range(4)
+    ]
+
+    moving_only = compute_depth_ratios(_make_depth_volume(moving_rows))
+    assert moving_only[0] < MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT
+
+    with_static = compute_depth_ratios(_make_depth_volume(moving_rows + static_rows))
+    assert with_static[0] >= MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT
+    assert with_static[0] == pytest.approx(8.0 / np.percentile([r["z_coord"] for r in moving_rows], 5))
+
+
+def test_compute_depth_ratios_moving_outlier_trimmed_while_static_preserved():
+    """Moving points still use p95/p5 to resist outliers even when static markers are present."""
+    moving_rows = [
+        {
+            "sync_index": i,
+            "object_id": 1,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 3.5,
+            "frame_time": float(i),
+        }
+        for i in range(99)
+    ]
+    # Single noisy moving outlier at 50m
+    moving_rows.append(
+        {
+            "sync_index": 99,
+            "object_id": 1,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 50.0,
+            "frame_time": 99.0,
+        }
+    )
+    static_rows = [
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 99,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 4.0,
+            "frame_time": 0.0,
+        }
+    ]
+    ratios = compute_depth_ratios(_make_depth_volume(moving_rows + static_rows))
+    assert ratios[0] == pytest.approx(4.0 / 3.5)
+
+
+def test_compute_depth_ratios_static_only_and_too_few_points():
+    """Static-only scenes compute max/min; fewer than 2 positive depths returns NaN."""
+    static_two = [
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 99,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 2.0,
+            "frame_time": 0.0,
+        },
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 99,
+            "keypoint_id": 1,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 6.0,
+            "frame_time": 0.0,
+        },
+    ]
+    assert compute_depth_ratios(_make_depth_volume(static_two))[0] == pytest.approx(3.0)
+
+    one_positive_one_behind = [
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 99,
+            "keypoint_id": 0,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": 2.0,
+            "frame_time": 0.0,
+        },
+        {
+            "sync_index": STATIC_SYNC_INDEX,
+            "object_id": 99,
+            "keypoint_id": 1,
+            "x_coord": 0.0,
+            "y_coord": 0.0,
+            "z_coord": -1.0,
+            "frame_time": 0.0,
+        },
+    ]
+    assert np.isnan(compute_depth_ratios(_make_depth_volume(one_positive_one_behind))[0])

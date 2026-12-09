@@ -207,29 +207,49 @@ class VolumetricScaleReport:
 
 
 def compute_depth_ratios(capture_volume: "CaptureVolume") -> dict[int, float]:
-    """Per cam_id: p95(z)/p5(z) of moving world points in that camera's frame.
+    """Per cam_id: far/near depth ratio of world points in that camera's frame.
 
-    Excludes STATIC_SYNC_INDEX rows and non-positive depths. Cameras with < 2
-    valid depths map to float('nan').
+    Moving points use p95(z)/p5(z) to resist single-frame outliers. Static
+    marker world points (STATIC_SYNC_INDEX) expand the near/far envelope via
+    min(z)/max(z) so a small number of far-field static anchors are not
+    swamped by many moving observations. Non-positive depths are excluded.
+    Cameras with < 2 valid depths map to float('nan').
     """
     from caliscope.core.point_data import STATIC_SYNC_INDEX
 
     world_df = capture_volume.world_points.df
-    moving = world_df[world_df["sync_index"] != STATIC_SYNC_INDEX]
-    if moving.empty:
+    if world_df.empty:
         return {cam_id: float("nan") for cam_id in capture_volume.camera_array.posed_cameras}
 
-    pts = moving[["x_coord", "y_coord", "z_coord"]].to_numpy()
+    is_static = world_df["sync_index"] == STATIC_SYNC_INDEX
+    moving_pts = world_df.loc[~is_static, ["x_coord", "y_coord", "z_coord"]].to_numpy()
+    static_pts = world_df.loc[is_static, ["x_coord", "y_coord", "z_coord"]].to_numpy()
 
     ratios: dict[int, float] = {}
     for cam_id, cam in capture_volume.camera_array.posed_cameras.items():
         assert cam.rotation is not None and cam.translation is not None
-        z = (cam.rotation @ pts.T).T[:, 2] + cam.translation[2]
-        z = z[z > 0]
-        if len(z) < 2:
+        z_moving = (cam.rotation @ moving_pts.T).T[:, 2] + cam.translation[2] if len(moving_pts) else np.empty(0)
+        z_moving = z_moving[z_moving > 0]
+        z_static = (cam.rotation @ static_pts.T).T[:, 2] + cam.translation[2] if len(static_pts) else np.empty(0)
+        z_static = z_static[z_static > 0]
+
+        if len(z_moving) + len(z_static) < 2:
             ratios[cam_id] = float("nan")
-        else:
-            ratios[cam_id] = float(np.percentile(z, 95) / np.percentile(z, 5))
+            continue
+
+        nears: list[float] = []
+        fars: list[float] = []
+        if len(z_moving) >= 2:
+            nears.append(float(np.percentile(z_moving, 5)))
+            fars.append(float(np.percentile(z_moving, 95)))
+        elif len(z_moving) == 1:
+            nears.append(float(z_moving[0]))
+            fars.append(float(z_moving[0]))
+        if len(z_static) >= 1:
+            nears.append(float(np.min(z_static)))
+            fars.append(float(np.max(z_static)))
+
+        ratios[cam_id] = max(fars) / min(nears)
     return ratios
 
 

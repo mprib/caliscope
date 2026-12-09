@@ -498,6 +498,40 @@ class TestStaticMarkerGuardProduction:
             assert err.rotation_deg < 0.5, f"cam {cam_id}: rotation {err.rotation_deg:.3f} deg > 0.5 deg"
             assert err.translation_m < 0.005, f"cam {cam_id}: translation {err.translation_m * 1000:.2f} mm > 5 mm"
 
+    def test_corrupted_static_centroid_link_does_not_drop_markers(self) -> None:
+        # Regression net for the intra-only static guard in calibrate_extrinsics:
+        # corrupting the measured separation between static markers 2 and 4 creates
+        # a large cross-object centroid violation while leaving each marker's own
+        # rigid intra geometry intact. A revert to gating on general
+        # per_object_rmse_mm would falsely drop markers 2 and 4.
+        from dataclasses import replace
+
+        scene, constraints = wand_scene_with_constraints(include_static=True)
+        corrupted_centroids = tuple(
+            replace(c, distance=c.distance + 1.0) if {c.object_id_a, c.object_id_b} == {2, 4} else c
+            for c in constraints.centroid_distances
+        )
+        corrupted_constraints = replace(constraints, centroid_distances=corrupted_centroids)
+
+        run = run_production_pipeline(scene, constraints=corrupted_constraints)
+        assert run.result.dropped_static_markers == ()
+
+        world_df = run.result.capture_volume.world_points.df
+        for marker_id in (2, 4):
+            rows = world_df[(world_df["object_id"] == marker_id) & (world_df["sync_index"] == STATIC_SYNC_INDEX)]
+            assert len(rows) == 4, f"static marker {marker_id} should survive; got {len(rows)} rows"
+
+        # Sanity: the corrupted centroid link actually produced a violation large
+        # enough to exceed the 0.25 * max_intra_mm guard threshold.
+        report = run.result.capture_volume.rigidity_report()
+        static_center = [
+            v for v in report.violations if v.kind == "centroid" and {v.object_id_a, v.object_id_b} == {2, 4}
+        ]
+        assert len(static_center) == 1
+        assert abs(static_center[0].actual - static_center[0].expected) > 0.2
+        assert report.per_object_rmse_mm[2] > 100.0
+        assert report.per_object_rmse_mm[4] > 100.0
+
 
 if __name__ == "__main__":
     from pathlib import Path

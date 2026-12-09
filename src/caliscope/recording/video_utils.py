@@ -6,7 +6,9 @@ Uses PyAV for container inspection -- no frames are decoded.
 
 import concurrent.futures
 import logging
+import math
 import os
+import struct
 from collections import OrderedDict
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +20,7 @@ from typing import Literal, TypedDict
 
 import av
 import numpy as np
+from av.video.stream import VideoStream
 
 logger = logging.getLogger(__name__)
 
@@ -268,6 +271,46 @@ class VideoProperties(TypedDict):
     width: int
     height: int
     size: tuple[int, int]
+    display_rotation: int
+
+
+def _normalize_rotation_deg(angle_deg: float) -> int:
+    """Normalize a rotation angle to integer degrees in (-180, 180]."""
+    rounded = int(round(angle_deg)) % 360
+    if rounded > 180:
+        rounded -= 360
+    return 0 if rounded == 0 else rounded
+
+
+def read_display_rotation(stream: VideoStream) -> int:
+    """Read container display rotation in degrees (CCW to display upright).
+
+    Matches FFmpeg's ``av_display_rotation_get`` convention (e.g. ``-90`` for
+    portrait iPhone HEVC stored in landscape). Checks the stream's
+    ``display_matrix`` coded side data first and falls back to the legacy
+    ``rotate`` stream metadata tag. Returns ``0`` when unrotated.
+    """
+    coded_side_data = getattr(stream.codec_context, "coded_side_data", None)
+    if isinstance(coded_side_data, Mapping):
+        raw_matrix = coded_side_data.get("display_matrix")
+        if isinstance(raw_matrix, (bytes, bytearray, memoryview)) and len(raw_matrix) == 36:
+            mat = struct.unpack("=9i", raw_matrix)
+            scale_x = math.hypot(mat[0], mat[3])
+            scale_y = math.hypot(mat[1], mat[4])
+            if scale_x > 0 and scale_y > 0:
+                rot = -math.degrees(math.atan2(mat[1] / scale_y, mat[0] / scale_x))
+                return _normalize_rotation_deg(rot)
+
+    rotate_tag = stream.metadata.get("rotate")
+    if rotate_tag is not None:
+        try:
+            # Legacy FFmpeg `rotate` metadata stores clockwise degrees; negate to match
+            # av_display_rotation_get's counter-clockwise convention.
+            return _normalize_rotation_deg(-float(rotate_tag))
+        except ValueError:
+            pass
+
+    return 0
 
 
 def read_video_dimensions(source_path: Path) -> tuple[int, int]:
@@ -357,6 +400,7 @@ def read_video_properties(source_path: Path) -> VideoProperties:
 
         width = stream.width
         height = stream.height
+        display_rotation = read_display_rotation(stream)
 
         return VideoProperties(
             fps=fps,
@@ -364,6 +408,7 @@ def read_video_properties(source_path: Path) -> VideoProperties:
             width=width,
             height=height,
             size=(width, height),
+            display_rotation=display_rotation,
         )
     finally:
         container.close()

@@ -23,7 +23,7 @@ import numpy as np
 from av.video.frame import VideoFrame
 
 from caliscope.packets import FramePacket, PixelFormat
-from caliscope.recording.video_utils import VideoIndex
+from caliscope.recording.video_utils import VideoIndex, read_display_rotation
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +136,14 @@ class FrameSource:
         self._time_base = float(self._video_stream.time_base)
         self.fps = float(self._video_stream.average_rate)
         self.size = (self._video_stream.width, self._video_stream.height)
+        self.display_rotation = read_display_rotation(self._video_stream)
+
+        if self.display_rotation != 0:
+            logger.warning(
+                f"Video {self.video_path} has container display rotation ({self.display_rotation} deg); "
+                f"FrameSource decodes raw {self.size[0]}x{self.size[1]} frames without applying display rotation. "
+                "Verify intrinsics match the raw frame orientation, or pass rotation_count for pose tracking."
+            )
 
         self._video_stream.thread_type = "AUTO"
         if decode_threads > 0:

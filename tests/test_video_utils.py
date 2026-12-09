@@ -99,6 +99,41 @@ class TestReadVideoDimensions:
         assert container.closed
 
 
+def _write_rotated_mp4(path: Path, rotation_deg: int) -> None:
+    import av
+    import numpy as np
+
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=30)
+        stream.width = 64
+        stream.height = 48
+        stream.pix_fmt = "yuv420p"
+        if rotation_deg != 0:
+            stream.set_display_rotation(rotation_deg)
+        for _ in range(3):
+            frame = av.VideoFrame.from_ndarray(np.zeros((48, 64, 3), dtype=np.uint8), format="bgr24")
+            for pkt in stream.encode(frame):
+                out.mux(pkt)
+        for pkt in stream.encode():
+            out.mux(pkt)
+
+
+class TestDisplayRotation:
+    @pytest.mark.parametrize(
+        ("written_deg", "expected_deg"),
+        [(0, 0), (90, 90), (-90, -90), (180, 180), (270, -90)],
+    )
+    def test_read_video_properties_reports_display_rotation(
+        self, tmp_path: Path, written_deg: int, expected_deg: int
+    ) -> None:
+        video_path = tmp_path / f"rot_{written_deg}.mp4"
+        _write_rotated_mp4(video_path, written_deg)
+
+        props = read_video_properties(video_path)
+        assert props["size"] == (64, 48)
+        assert props["display_rotation"] == expected_deg
+
+
 if __name__ == "__main__":
     debug_dir = Path(__file__).parent / "tmp"
     debug_dir.mkdir(parents=True, exist_ok=True)

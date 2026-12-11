@@ -5,18 +5,27 @@ For the step-by-step workflow, see [Extrinsic Calibration](extrinsic_calibration
 
 ## Intrinsic Refinement
 
-The Extrinsics tab has a **Refine intrinsics during calibration** checkbox, off by default when all cameras have calibrated intrinsics.
-When a camera matrix is missing, the GUI checks the box and disables the control.
-In Python, `calibrate_extrinsics()` defaults to `refine_intrinsics=True` and `CaptureVolume.optimize()` defaults to `refine_intrinsics=False`.
+Bundle adjustment can refine each camera's focal length (one shared multiplier for `fx` and `fy`) and leading distortion (`k1`, `k2`) at the same time it solves where the cameras sit and point.
+The principal point, tangential distortion (`p1`, `p2`), and `k3` stay fixed.
+Refinement works when the calibration target moves toward and away from the cameras enough that its change in size helps pin down focal length.
 
-When refinement runs, bundle adjustment fits a single multiplier for both `fx` and `fy` on each Brown-Conrady camera and re-estimates its leading distortion coefficients (k1, k2) jointly with the camera poses.
-The principal point, tangential distortion (p1, p2), and k3 stay fixed.
+The default depends on how you run calibration:
 
-Refinement works when the calibration target moves toward and away from the cameras enough that its change in size in the image improves the focal length estimate.
-Uncheck the box to lock your provided intrinsics when you trust a careful prior calibration more than the extrinsic footage.
+- **GUI (Extrinsics tab)**: Off by default when every camera already has intrinsics, so Caliscope trusts your prior intrinsic calibration unless you check **Refine intrinsics during calibration**.
+  When any camera is missing intrinsics, the GUI checks the box and disables it because bundle adjustment has to estimate those missing intrinsics from scratch.
+- **Python `calibrate_extrinsics()`**: `refine_intrinsics=True` by default, because this one-call pipeline handles both pre-calibrated and uncalibrated cameras and guards refinement with the [depth-ratio check](#depth-ratio-check).
+- **Python `CaptureVolume.optimize()`**: `refine_intrinsics=False` by default, because it is the low-level optimizer without the depth-ratio guard, so it leaves your intrinsics alone unless you opt in.
 
-Fisheye cameras are excluded from refinement.
-The equidistant distortion model stays locked during bundle adjustment regardless of the checkbox.
+Even when refinement is on, Caliscope holds intrinsics fixed for some cameras while still solving their position and orientation:
+
+- **Fisheye cameras**: The equidistant model always stays locked.
+- **Standard cameras with nonzero `k3`** (for example, fitted with `fix_k3=False` or imported from another tool): `k1`, `k2`, and `k3` were fitted together, so adjusting only `k1` and `k2` can throw off the fit.
+  Recalibrate the camera in Intrinsics if you want it refined.
+  Do not set `k3` to `0` by hand in `camera_array.toml`.
+- **Standard cameras outside refinement bounds** (`|k1| > 1.0` or `|k2| > 2.0`).
+
+When refinement runs, the Extrinsics quality summary lists any standard cameras kept fixed for nonzero `k3` or out-of-bounds distortion.
+In the Cameras table, hover over `locked` in the Source column to see why a camera was not refined.
 
 ## Depth-Ratio Check
 
@@ -24,14 +33,15 @@ A target at 3 meters with a 50mm lens produces the same image as a target at 6 m
 If the target stays at roughly the same distance throughout the capture, the solver cannot separate focal length from target distance.
 Moving the target toward and away from the cameras breaks this ambiguity.
 
-After an initial extrinsics-only optimization, Caliscope checks the near-far depth ratio for every posed camera, including fisheye cameras.
-For each camera, Caliscope transforms reconstructed world points into camera coordinates and keeps finite positive `Z` values.
+After the initial extrinsics-only pass, Caliscope computes a near-far depth ratio for every posed camera using finite positive `Z` values in camera coordinates.
 Moving points set the baseline near-far range from their 5th and 95th percentiles, and static markers observed by that camera expand that range with their minimum and maximum depths (or define the full range in static-only scenes).
-Refinement requires at least one ratio, and every ratio must be at least 2.0.
-A posed camera with fewer than two finite positive depths yields an undefined ratio and prevents refinement for the rig.
+Only cameras whose intrinsics Caliscope can adjust count toward the depth check.
+A locked camera (fisheye, nonzero `k3`, or distortion out of range) cannot block refinement for the others.
+Every counted camera needs a ratio of at least 2.0, and a counted camera with too few points to compute a ratio blocks refinement for the whole rig.
+If all cameras are locked, the depth check does not run and all intrinsics stay fixed.
 
 This check controls the robust and final optimization passes in `calibrate_extrinsics()`, even when the checkbox is checked.
-Because the check applies to the whole rig, when it skips requested refinement the Extrinsics quality summary displays a warning banner listing the cameras below the threshold (or with an undefined ratio), the Cameras table keeps provided intrinsics as `locked` and synthesized intrinsics as `estimated`, the log records the per-camera ratios, and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
+Because the check applies to the whole rig, when it skips requested refinement the Extrinsics quality summary displays a warning banner listing the counted cameras below the threshold (or with an undefined ratio), the Cameras table keeps provided intrinsics as `locked` and synthesized intrinsics as `estimated`, the log records the depth ratio of each counted camera, and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
 The GUI's later filter-and-reoptimize action passes the checkbox setting directly to `CaptureVolume.optimize()` without rerunning the depth-ratio check.
 
 ## Skipping Intrinsic Calibration

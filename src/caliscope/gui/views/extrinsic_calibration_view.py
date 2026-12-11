@@ -240,7 +240,8 @@ class ExtrinsicCalibrationView(QWidget):
         tooltip = (
             "When checked, focal length and distortion are re-estimated jointly with camera "
             "poses. When unchecked, provided intrinsics are locked. Cameras with no intrinsic "
-            "calibration always start from an automatic estimate and are always refined."
+            "calibration always start from an automatic estimate and are always refined. "
+            "Fisheye cameras and standard cameras with nonzero k3 remain locked."
         )
         intrinsics_available = self._presenter.intrinsics_available
         if not intrinsics_available:

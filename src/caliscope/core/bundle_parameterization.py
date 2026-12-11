@@ -2,16 +2,92 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import cached_property
+import logging
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import lil_matrix
 
-from caliscope.cameras.camera_array import CameraArray
+from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.exceptions import CalibrationError
+
+logger = logging.getLogger(__name__)
 
 N_EXTRINSIC_PARAMS = 6
 N_FREE_INTRINSIC_PARAMS = 3
+K1_BOUND = 1.0
+K2_BOUND = 2.0
+
+
+def validate_standard_distortions(cam_id: int, distortions: NDArray) -> NDArray[np.float64]:
+    """Validate and canonicalize a standard Brown-Conrady distortion vector.
+
+    Accepts 1D arrays or (1, N)/(N, 1) row/column vectors containing 4 or 5
+    finite floats. Raises CalibrationError for unsupported shapes, nonfinite
+    values, or unsupported coefficient counts (e.g. 8-coef rational models).
+    """
+    arr = np.asarray(distortions, dtype=np.float64)
+    if arr.ndim == 2 and (arr.shape[0] == 1 or arr.shape[1] == 1):
+        arr = arr.ravel()
+    elif arr.ndim != 1:
+        raise CalibrationError(
+            f"Standard camera {cam_id} distortion vector must be 1D (or 1xN/Nx1), got shape {arr.shape}."
+        )
+
+    if not np.all(np.isfinite(arr)):
+        raise CalibrationError(
+            f"Standard camera {cam_id} distortion vector contains non-finite values: {arr.tolist()}."
+        )
+
+    if len(arr) not in (4, 5):
+        raise CalibrationError(
+            f"Standard camera {cam_id} requires 4 or 5 Brown-Conrady distortion coefficients "
+            f"(k1, k2, p1, p2[, k3]), got {len(arr)}."
+        )
+
+    return arr
+
+
+def camera_has_nonzero_k3(cam: CameraData) -> bool:
+    """Return True if a standard camera has a finite 5-coef distortion with k3 != 0.0."""
+    if cam.fisheye or cam.distortions is None:
+        return False
+    dist = np.asarray(cam.distortions, dtype=np.float64).ravel()
+    return len(dist) == 5 and bool(np.isfinite(dist[4])) and float(dist[4]) != 0.0
+
+
+def camera_has_out_of_bounds_distortion(cam: CameraData) -> bool:
+    """Return True if a standard camera's k1 or k2 lies outside BA box bounds."""
+    if cam.fisheye or cam.distortions is None:
+        return False
+    dist = np.asarray(cam.distortions, dtype=np.float64).ravel()
+    if len(dist) not in (4, 5) or not np.all(np.isfinite(dist)):
+        return False
+    return abs(float(dist[0])) > K1_BOUND or abs(float(dist[1])) > K2_BOUND
+
+
+def camera_can_refine_intrinsics(cam: CameraData) -> bool:
+    """Return True if a camera's intrinsics are eligible for BA refinement.
+
+    Excluded cameras stay locked (free_intrinsics=False):
+    - Fisheye cameras (equidistant 4-parameter model).
+    - Standard cameras with nonzero k3 (monocular fits make (k1, k2, k3)
+      strongly correlated, so refining {f, k1, k2} around a frozen k3
+      breaks that joint fit instead of correcting it).
+    - Standard cameras whose initial k1 or k2 lies outside BA box bounds
+      (|k1| > K1_BOUND or |k2| > K2_BOUND), which would otherwise fail
+      scipy.optimize.least_squares feasibility at startup.
+    """
+    if cam.fisheye or cam.distortions is None:
+        return False
+    dist = np.asarray(cam.distortions, dtype=np.float64).ravel()
+    if len(dist) not in (4, 5) or not np.all(np.isfinite(dist)):
+        return False
+    if len(dist) == 5 and float(dist[4]) != 0.0:
+        return False
+    if abs(float(dist[0])) > K1_BOUND or abs(float(dist[1])) > K2_BOUND:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -71,9 +147,8 @@ class BundleParameterization:
                     f"Run intrinsic calibration or synthesize defaults before optimizing."
                 )
 
-            dist = cam.distortions.ravel()
-
             if cam.fisheye:
+                dist = cam.distortions.ravel()
                 n = len(dist)
                 if n != 4:
                     raise CalibrationError(
@@ -93,17 +168,34 @@ class BundleParameterization:
                     )
                 )
             else:
-                # Brown-Conrady: dist = [k1, k2, p1, p2, k3]
+                # Brown-Conrady: dist = [k1, k2, p1, p2] or [k1, k2, p1, p2, k3]
+                dist = validate_standard_distortions(cam_id, cam.distortions)
+                k3_val = float(dist[4]) if len(dist) == 5 else 0.0
+                dist_fixed = (float(dist[2]), float(dist[3]), k3_val)
+                eligible = camera_can_refine_intrinsics(cam)
+                free = refine_intrinsics and eligible
+                if refine_intrinsics and not eligible:
+                    if k3_val != 0.0:
+                        logger.info(
+                            f"Locking intrinsics for camera {cam_id}: nonzero k3 ({k3_val:.6f}); "
+                            "recalibrate intrinsics with fix_k3=True to enable BA refinement."
+                        )
+                    else:
+                        logger.info(
+                            f"Locking intrinsics for camera {cam_id}: initial distortion "
+                            f"(k1={float(dist[0]):.4f}, k2={float(dist[1]):.4f}) outside BA bounds "
+                            f"(|k1|<={K1_BOUND}, |k2|<={K2_BOUND})."
+                        )
                 blocks.append(
                     CameraBlock(
                         cam_id=cam_id,
-                        free_intrinsics=refine_intrinsics,
+                        free_intrinsics=free,
                         fx_initial=float(cam.matrix[0, 0]),
                         fy_initial=float(cam.matrix[1, 1]),
                         cx=float(cam.matrix[0, 2]),
                         cy=float(cam.matrix[1, 2]),
                         fisheye=False,
-                        dist_fixed=tuple(dist[2:5]),
+                        dist_fixed=dist_fixed,
                         k1_initial=float(dist[0]),
                         k2_initial=float(dist[1]),
                     )
@@ -157,10 +249,10 @@ class BundleParameterization:
                 off = self.camera_param_offsets[i] + 6
                 lower[off] = 0.5
                 upper[off] = 2.0
-                lower[off + 1] = -1.0
-                upper[off + 1] = 1.0
-                lower[off + 2] = -2.0
-                upper[off + 2] = 2.0
+                lower[off + 1] = -K1_BOUND
+                upper[off + 1] = K1_BOUND
+                lower[off + 2] = -K2_BOUND
+                upper[off + 2] = K2_BOUND
         return lower, upper
 
     def trial_projection_inputs(self, x: NDArray, block_index: int) -> tuple[NDArray, NDArray, NDArray, NDArray]:

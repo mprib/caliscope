@@ -14,7 +14,11 @@ from dataclasses import dataclass
 
 
 from caliscope.cameras.camera_array import CameraArray
-from caliscope.core.bundle_parameterization import IntrinsicEstimate
+from caliscope.core.bundle_parameterization import (
+    IntrinsicEstimate,
+    camera_can_refine_intrinsics,
+    validate_standard_distortions,
+)
 from caliscope.core.capture_volume import CaptureVolume
 from caliscope.core.constraints import ConstraintSet, RigidityReport
 from caliscope.core.point_data import ImagePoints, _linked_rows_only
@@ -40,6 +44,8 @@ class CalibrationRun:
     dropped_static_markers: tuple[int, ...]
     intrinsic_refinement_skipped: bool
     depth_ratios: tuple[tuple[int, float], ...] = ()
+    refined_cam_ids: frozenset[int] = frozenset()
+    refine_requested: bool = False
 
 
 def calibrate_extrinsics(
@@ -83,6 +89,8 @@ def calibrate_extrinsics(
         if cam.matrix is None or cam.distortions is None:
             synthesized.add(cam.cam_id)
             cam.synthesize_default_intrinsics()
+        elif not cam.fisheye:
+            cam.distortions = validate_standard_distortions(cam.cam_id, cam.distortions)
 
     # Intrinsic-quality gate for the epipolar path. With no object geometry the
     # bootstrap falls back to essential-matrix decomposition, which -- unlike PnP
@@ -202,6 +210,8 @@ def calibrate_extrinsics(
                     continue
                 if cam.cam_id in synthesized:
                     cam.synthesize_default_intrinsics()
+                elif not cam.fisheye and cam.distortions is not None:
+                    cam.distortions = validate_standard_distortions(cam.cam_id, cam.distortions)
             capture_volume = CaptureVolume.bootstrap(image_points, cameras, constraints=constraints)
 
     _check_cancelled()
@@ -215,22 +225,29 @@ def calibrate_extrinsics(
     _check_cancelled()
 
     # Depth-ratio check: refine intrinsics only where focal is jointly observable
-    # in every camera. compute_depth_ratios returns NaN for a camera with too few
-    # positive-depth points; NaN >= threshold is False, so an all() check skips a
-    # degenerate camera naturally. Do not fold this back to min() — min() over
-    # NaN is insertion-order dependent and can let a NaN camera slip through.
+    # across all eligible posed cameras. Locked cameras (fisheye, nonzero k3, or
+    # out-of-bounds k1/k2) have no free focal length, so their depth ratio does
+    # not affect observability and must not veto eligible cameras.
     depth_ratios = compute_depth_ratios(capture_volume)
-    effective_refine = (
-        refine_intrinsics
-        and bool(depth_ratios)
-        and all(r >= MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT for r in depth_ratios.values())
-    )
-    intrinsic_refinement_skipped = refine_intrinsics and not effective_refine
-    if intrinsic_refinement_skipped:
-        logger.warning(
-            f"Intrinsic refinement requested but skipped by depth-ratio check (need every camera >= "
-            f"{MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT}). Per-camera depth ratios: {depth_ratios}"
+    eligible_cam_ids = {
+        cam_id for cam_id, cam in capture_volume.camera_array.posed_cameras.items() if camera_can_refine_intrinsics(cam)
+    }
+    eligible_depth_ratios = {cam_id: depth_ratios[cam_id] for cam_id in eligible_cam_ids if cam_id in depth_ratios}
+    if not eligible_cam_ids:
+        effective_refine = refine_intrinsics
+        intrinsic_refinement_skipped = False
+    else:
+        effective_refine = (
+            refine_intrinsics
+            and len(eligible_depth_ratios) == len(eligible_cam_ids)
+            and all(r >= MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT for r in eligible_depth_ratios.values())
         )
+        intrinsic_refinement_skipped = refine_intrinsics and not effective_refine
+        if intrinsic_refinement_skipped:
+            logger.warning(
+                f"Intrinsic refinement requested but skipped by depth-ratio check (need every eligible camera >= "
+                f"{MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT}). Per-camera depth ratios: {eligible_depth_ratios}"
+            )
 
     # 6. Robust refinement (warm-started, protects poses from outliers)
     _progress(55, "Robust refinement")
@@ -256,6 +273,18 @@ def calibrate_extrinsics(
     _progress(90, "Re-optimizing")
     capture_volume = capture_volume.optimize(refine_intrinsics=effective_refine)
 
+    final_status = capture_volume.optimization_status
+    if effective_refine and final_status is not None:
+        if final_status.k3_locked_cam_ids:
+            cams_str = ", ".join(str(c) for c in sorted(final_status.k3_locked_cam_ids))
+            logger.warning(
+                f"Intrinsic refinement locked for camera(s) {cams_str} (nonzero k3). "
+                "Recalibrate intrinsics with fix_k3=True to enable BA refinement."
+            )
+        if final_status.bounds_locked_cam_ids:
+            cams_str = ", ".join(str(c) for c in sorted(final_status.bounds_locked_cam_ids))
+            logger.warning(f"Intrinsic refinement locked for camera(s) {cams_str} (initial k1/k2 outside BA bounds).")
+
     # 9. Assemble result. Not "Done": the GUI still builds the quality panel
     # and 3D visualization after this returns.
     _progress(100, "Optimization complete")
@@ -266,6 +295,8 @@ def calibrate_extrinsics(
         dropped_static_markers=tuple(dropped_markers),
         intrinsic_refinement_skipped=intrinsic_refinement_skipped,
         depth_ratios=tuple(sorted(depth_ratios.items())),
+        refined_cam_ids=final_status.refined_cam_ids if final_status is not None else frozenset(),
+        refine_requested=refine_intrinsics,
     )
 
 
@@ -279,11 +310,18 @@ def refresh_run(
 
     Preserved: initial anchors, synthesized_cam_ids, dropped markers, gate-time
     depth ratios (and intrinsic_refinement_skipped unless overridden).
-    Recomputed: intrinsic estimates.
+    Accumulated: refined_cam_ids (monotonic union across passes so cameras
+    refined earlier in the run retain their refined status and deltas).
+    Recomputed: intrinsic estimates, refine_requested (from new status when present).
     """
     anchors: dict[int, tuple[float, float, float]] = {}
     for est in previous.intrinsic_estimates:
         anchors[est.cam_id] = (est.f_initial, est.k1_initial, est.k2_initial)
+
+    new_status = capture_volume.optimization_status
+    new_refined = new_status.refined_cam_ids if new_status is not None else frozenset()
+    refined_cam_ids = previous.refined_cam_ids | new_refined
+    refine_requested = new_status.refine_requested if new_status is not None else previous.refine_requested
 
     return _build_run(
         capture_volume=capture_volume,
@@ -296,6 +334,8 @@ def refresh_run(
             else intrinsic_refinement_skipped
         ),
         depth_ratios=previous.depth_ratios,
+        refined_cam_ids=refined_cam_ids,
+        refine_requested=refine_requested,
     )
 
 
@@ -306,6 +346,8 @@ def _build_run(
     dropped_static_markers: tuple[int, ...],
     intrinsic_refinement_skipped: bool,
     depth_ratios: tuple[tuple[int, float], ...] = (),
+    refined_cam_ids: frozenset[int] = frozenset(),
+    refine_requested: bool = False,
 ) -> CalibrationRun:
     estimates: list[IntrinsicEstimate] = []
     for cam_id, cam in capture_volume.camera_array.posed_cameras.items():
@@ -331,6 +373,8 @@ def _build_run(
         dropped_static_markers=dropped_static_markers,
         intrinsic_refinement_skipped=intrinsic_refinement_skipped,
         depth_ratios=depth_ratios,
+        refined_cam_ids=refined_cam_ids,
+        refine_requested=refine_requested,
     )
 
 

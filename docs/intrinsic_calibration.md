@@ -33,8 +33,18 @@ Caliscope reports insufficient tilt diversity and can still run calibration.
 
 Caliscope supports two distortion models:
 
-- **Standard (Brown-Conrady)**: Pinhole model with 5 distortion coefficients (k1, k2, p1, p2, k3) for radial and tangential distortion. Works well for most cameras, including typical webcams and professional cameras with moderate field-of-view lenses.
-- **Fisheye (equidistant)**: 4-coefficient model (k1, k2, k3, k4) for extreme wide-angle lenses like GoPros and action cameras. Enable this by setting the `fisheye` flag in `camera_array.toml` for the relevant camera.
+- **Standard (Brown-Conrady)**: Pinhole model with 5 distortion coefficients (`k1, k2, p1, p2, k3`) for radial and tangential distortion.
+  Works well for most cameras, including typical webcams and professional cameras with moderate field-of-view lenses.
+- **Fisheye (equidistant)**: 4-coefficient model (`k1, k2, k3, k4`) for extreme wide-angle lenses like GoPros and action cameras.
+  Enable this by setting the `fisheye` flag in `camera_array.toml` for the relevant camera.
+
+For standard cameras, Caliscope sets `k3` to zero in the GUI and by default in Python.
+`k3` mostly adjusts distortion near the outer corners of the image.
+A calibration board rarely reaches those corners, so fitting `k3` often makes the distortion estimate less reliable near the edges.
+Two radial distortion values (`k1` and `k2`) are enough for most mocap cameras, and they are the same two that extrinsic calibration can refine later.
+
+To fit `k3` on a standard camera in Python, pass `fix_k3=False` to `calibrate_intrinsics()` (see [Scripting API](scripting.md#step-3-intrinsic-calibration)).
+If a camera has a nonzero `k3`, extrinsic calibration keeps its intrinsics fixed and only solves its position and orientation (see [Extrinsic Calibration Reference](extrinsic_calibration_reference.md#intrinsic-refinement)).
 
 If your calibration results show poor reprojection accuracy with a wide-angle lens, try enabling the fisheye model for that camera.
 

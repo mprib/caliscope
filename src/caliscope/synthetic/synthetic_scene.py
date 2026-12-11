@@ -193,6 +193,28 @@ class SyntheticScene:
                     p_cam = (R_cam @ world_coords.T).T + t_cam
                     in_front = p_cam[:, 2] > 0
 
+                    # FOV & radial monotonicity culling: reject points beyond the lens's
+                    # undistorted image-corner angle (with 5% margin) or past a radial
+                    # fold (dr_d/dr <= 0) so off-axis points cannot fold back in-bounds.
+                    w, h = camera.size
+                    in_fov = np.ones(len(world_coords), dtype=bool)
+                    if not camera.fisheye and np.any(in_front):
+                        corners = np.array(
+                            [[[0.0, 0.0]], [[float(w), 0.0]], [[0.0, float(h)]], [[float(w), float(h)]]],
+                            dtype=np.float64,
+                        )
+                        undist_corners = cv2.undistortPoints(corners, camera.matrix, camera.distortions).reshape(-1, 2)
+                        max_corner_r = float(np.max(np.linalg.norm(undist_corners, axis=1)))
+                        z_safe = np.where(in_front, p_cam[:, 2], 1.0)
+                        r2 = (p_cam[:, 0] / z_safe) ** 2 + (p_cam[:, 1] / z_safe) ** 2
+                        r = np.sqrt(r2)
+                        dist_flat = camera.distortions.ravel()
+                        k1 = float(dist_flat[0]) if len(dist_flat) > 0 else 0.0
+                        k2 = float(dist_flat[1]) if len(dist_flat) > 1 else 0.0
+                        k3 = float(dist_flat[4]) if len(dist_flat) > 4 else 0.0
+                        dr_dr = 1.0 + 3.0 * k1 * r2 + 5.0 * k2 * (r2**2) + 7.0 * k3 * (r2**3)
+                        in_fov = (r <= max_corner_r * 1.05) & (dr_dr > 0.0)
+
                     # Visibility culling via face_normal
                     if face_normal_world is not None:
                         camera_center = -R_cam.T @ t_cam
@@ -203,9 +225,8 @@ class SyntheticScene:
                     else:
                         visible = np.ones(len(world_coords), dtype=bool)
 
-                    w, h = camera.size
                     for i, kid in enumerate(scene_obj.calibration_object.keypoint_ids):
-                        if not in_front[i] or not visible[i]:
+                        if not in_front[i] or not in_fov[i] or not visible[i]:
                             continue
 
                         x, y = projected[i]

@@ -19,10 +19,17 @@ class LensProfile:
     resolution: tuple[int, int] = (1920, 1080)
 
 
-# Measured Logitech C920, ~69 deg HFOV
+# Measured Logitech C920, ~69 deg HFOV (nonzero k3 — useful for testing k3 lock)
 WEBCAM = LensProfile(
     focal_px=1394.6,
     distortions=np.array([0.115, -0.219, 0.0012, 0.0086, 0.113], dtype=np.float64),
+)
+
+# 2-term radial webcam profile (k3 = 0, strictly monotone for all r >= 0)
+# Matches WEBCAM's pincushion sign; used by intrinsic-recovery scenes where BA refinement is active.
+WEBCAM_NO_K3 = LensProfile(
+    focal_px=1394.6,
+    distortions=np.array([0.08, 0.02, 0.0012, 0.0086, 0.0], dtype=np.float64),
 )
 
 # Zero distortion, short focal length — for experiments needing clean ground truth

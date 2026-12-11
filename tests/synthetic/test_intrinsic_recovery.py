@@ -59,6 +59,9 @@ class TestSparsityOracle:
         parameterization = BundleParameterization.from_camera_array(
             cv.camera_array, n_points=len(cv.world_points.points), refine_intrinsics=True
         )
+        assert any(b.free_intrinsics for b in parameterization.blocks), (
+            "Sparsity oracle must exercise free intrinsic blocks"
+        )
         x0 = parameterization.pack(cv.camera_array, cv.world_points.points)
         sparsity = parameterization.sparsity(camera_indices, obj_indices, 0, None, None)
 
@@ -91,6 +94,7 @@ class TestE1FocalLengthRecovery:
 
         assert optimized.optimization_status is not None
         assert optimized.optimization_status.converged
+        assert len(optimized.optimization_status.refined_cam_ids) == len(cv.camera_array.posed_cameras)
         assert len(optimized.optimization_status.bound_warnings) == 0
 
         for cam_id, cam in optimized.camera_array.posed_cameras.items():
@@ -132,6 +136,7 @@ class TestE2K1Recovery:
 
         assert optimized.optimization_status is not None
         assert optimized.optimization_status.converged
+        assert len(optimized.optimization_status.refined_cam_ids) == len(cv.camera_array.posed_cameras)
         assert len(optimized.optimization_status.bound_warnings) == 0
 
         for cam_id, cam in optimized.camera_array.posed_cameras.items():
@@ -165,6 +170,7 @@ class TestE2bCombinedPerturbation:
 
         assert optimized.optimization_status is not None
         assert optimized.optimization_status.converged
+        assert len(optimized.optimization_status.refined_cam_ids) == len(cv.camera_array.posed_cameras)
         assert len(optimized.optimization_status.bound_warnings) == 0
 
         for cam_id, cam in optimized.camera_array.posed_cameras.items():
@@ -240,11 +246,11 @@ class TestE4NegativeControl:
 
     def test_stationary_f_not_recovered(self) -> None:
         from caliscope.synthetic.calibration_object import CalibrationObject
-        from caliscope.synthetic.camera_synthesizer import CameraSynthesizer
+        from caliscope.synthetic.camera_synthesizer import WEBCAM_NO_K3, CameraSynthesizer
         from caliscope.synthetic.synthetic_scene import SyntheticScene
         from caliscope.synthetic.trajectory import Trajectory
 
-        camera_array = CameraSynthesizer().add_ring(n=4, radius=3.0, height=0.3).build()
+        camera_array = CameraSynthesizer().add_ring(n=4, radius=3.0, height=0.3, lens=WEBCAM_NO_K3).build()
         calibration_object = CalibrationObject.planar_grid(rows=3, cols=4, spacing=0.03)
         trajectory = Trajectory.stationary(n_frames=10)
 
@@ -332,8 +338,8 @@ class TestE6WandScene:
         true_f = 1394.6
         perturbation = IntrinsicPerturbation(
             f_scale=960.0 / true_f,
-            k1_delta=-0.115,
-            k2_delta=0.219,
+            k1_delta=-0.08,
+            k2_delta=-0.02,
         )
         cameras = perturb_intrinsics(scene.intrinsics_only_cameras(), perturbation)
         cv = CaptureVolume.bootstrap(scene.image_points_noisy, cameras, constraints=constraints)
@@ -342,6 +348,7 @@ class TestE6WandScene:
 
         assert optimized.optimization_status is not None
         assert optimized.optimization_status.converged
+        assert len(optimized.optimization_status.refined_cam_ids) == len(cv.camera_array.posed_cameras)
         assert len(optimized.optimization_status.bound_warnings) == 0
 
         for cam_id, cam in optimized.camera_array.posed_cameras.items():

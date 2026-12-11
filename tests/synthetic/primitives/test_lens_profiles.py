@@ -7,6 +7,7 @@ from caliscope.synthetic.camera_synthesizer import (
     IDEAL,
     MACHINE_VISION,
     WEBCAM,
+    WEBCAM_NO_K3,
     CameraSynthesizer,
     IntrinsicPerturbation,
     LensProfile,
@@ -81,6 +82,15 @@ class TestLensProfiles:
         for cam in array.cameras.values():
             assert cam.matrix is not None
             assert cam.matrix[0, 0] == pytest.approx(MACHINE_VISION.focal_px)
+
+    @pytest.mark.parametrize("profile", [WEBCAM, WEBCAM_NO_K3, IDEAL, MACHINE_VISION])
+    def test_shipped_lens_profiles_radially_monotone(self, profile: LensProfile) -> None:
+        """All shipped standard lens profiles must have dr_d/dr > 0 for r in [0, 2.0]."""
+        r2 = np.linspace(0.0, 4.0, 1000)
+        k1, k2 = float(profile.distortions[0]), float(profile.distortions[1])
+        k3 = float(profile.distortions[4]) if len(profile.distortions) > 4 else 0.0
+        dr_dr = 1.0 + 3.0 * k1 * r2 + 5.0 * k2 * (r2**2) + 7.0 * k3 * (r2**3)
+        assert float(np.min(dr_dr)) > 0.0
 
 
 class TestPerturbIntrinsics:

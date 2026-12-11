@@ -93,6 +93,7 @@ def calibrate_intrinsics(
     selected_frames: list[int],
     *,
     fisheye: bool = False,
+    fix_k3: bool = True,
 ) -> IntrinsicCalibrationResult:
     """Calibrate camera intrinsic parameters from charuco corner observations.
 
@@ -109,6 +110,9 @@ def calibrate_intrinsics(
             Use select_calibration_frames() to choose optimal frames.
         fisheye: If True, use fisheye camera model (4 distortion coefficients).
             If False, use standard camera model (5 distortion coefficients).
+        fix_k3: If True (default), pass cv2.CALIB_FIX_K3 for the standard model
+            so k3 stays at 0.0. Only applies to the standard model; passing
+            fix_k3=False with fisheye=True raises ValueError.
 
     Returns:
         IntrinsicCalibrationResult with camera matrix, distortion coefficients,
@@ -116,8 +120,14 @@ def calibrate_intrinsics(
 
     Raises:
         ValueError: If no valid frames found for the specified cam_id,
-            or if all frames have insufficient corners (< 4 per frame).
+            if all frames have insufficient corners (< 4 per frame),
+            or if fix_k3=False is passed with fisheye=True.
     """
+    if fisheye and not fix_k3:
+        raise ValueError(
+            "fix_k3=False is not supported for fisheye cameras: the 4-parameter "
+            "equidistant fisheye model does not use Brown-Conrady k3."
+        )
     obj_points_list, img_points_list = _extract_calibration_arrays(image_points, cam_id, selected_frames)
 
     if len(obj_points_list) == 0:
@@ -159,13 +169,17 @@ def calibrate_intrinsics(
         camera_matrix[1, 2] = (height - 1) * 0.5
         dist_coeffs = np.zeros(5, dtype=np.float64)
 
+        flags = cv2.CALIB_USE_INTRINSIC_GUESS
+        if fix_k3:
+            flags |= cv2.CALIB_FIX_K3
+
         error, mtx, dist, rvecs, tvecs = cv2.calibrateCamera(
             obj_pts,
             img_pts,
             (width, height),
             camera_matrix,
             dist_coeffs,
-            flags=cv2.CALIB_USE_INTRINSIC_GUESS,
+            flags=flags,
         )
         # calibrateCamera returns dist as (1, 5), flatten it
         dist = dist.ravel()
@@ -234,6 +248,8 @@ def run_intrinsic_calibration(
     camera: CameraData,
     image_points: ImagePoints,
     selection_result: IntrinsicCoverageReport | None = None,
+    *,
+    fix_k3: bool = True,
 ) -> IntrinsicCalibrationOutput:
     """Execute complete intrinsic calibration workflow.
 
@@ -248,16 +264,26 @@ def run_intrinsic_calibration(
         image_points: Detected charuco corners across all frames.
         selection_result: Pre-computed frame selection. If None, runs
             `select_calibration_frames()` automatically.
+        fix_k3: If True (default), pass cv2.CALIB_FIX_K3 for standard cameras
+            so k3 stays at 0.0. Passing fix_k3=False with a fisheye camera
+            raises ValueError.
 
     Returns:
         IntrinsicCalibrationOutput with calibrated camera and quality report.
 
     Raises:
-        ValueError: If no valid frames found or calibration fails.
+        ValueError: If no valid frames found, calibration fails, or
+            fix_k3=False is passed for a fisheye camera.
     """
     cam_id = camera.cam_id
     image_size = camera.size
     fisheye = camera.fisheye
+
+    if fisheye and not fix_k3:
+        raise ValueError(
+            "fix_k3=False is not supported for fisheye cameras: the 4-parameter "
+            "equidistant fisheye model does not use Brown-Conrady k3."
+        )
 
     # Step 1: Frame selection (if not provided)
     if selection_result is None:
@@ -275,6 +301,7 @@ def run_intrinsic_calibration(
         image_size,
         selected_frames,
         fisheye=fisheye,
+        fix_k3=fix_k3,
     )
 
     # Step 3: Build calibrated CameraData

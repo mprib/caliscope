@@ -9,7 +9,7 @@ from caliscope.core.charuco import Charuco
 from caliscope.core.constraints import ConstraintSet
 from caliscope.core.point_data import ImagePoints
 from caliscope.synthetic.calibration_object import CalibrationObject
-from caliscope.synthetic.camera_synthesizer import CameraSynthesizer, MACHINE_VISION
+from caliscope.synthetic.camera_synthesizer import CameraSynthesizer, WEBCAM_NO_K3, MACHINE_VISION
 from caliscope.synthetic.outliers import OutlierConfig, inject_outliers
 from caliscope.synthetic.target_factories import box_target, double_sided_charuco_board
 from caliscope.synthetic.se3_pose import SE3Pose
@@ -434,7 +434,7 @@ def intrinsic_perturbation_scene(
     so a future trajectory edit that breaks the scene's usefulness fails loudly
     instead of silently.
     """
-    camera_array = CameraSynthesizer().add_ring(n=4, radius=1.2, height=0.3).build()
+    camera_array = CameraSynthesizer().add_ring(n=4, radius=1.2, height=0.3, lens=WEBCAM_NO_K3).build()
     calibration_object = double_sided_charuco_board(rows=7, cols=10, square_size=0.04)
     trajectory = Trajectory.linear(
         n_frames=40,
@@ -558,7 +558,7 @@ def wand_scene_with_constraints(
     import cv2
     from caliscope.core.aruco_marker import ArucoMarker, ArucoMarkerSet, DistanceLink
 
-    camera_array = CameraSynthesizer().add_ring(n=4, radius=1.2, height=0.3).build()
+    camera_array = CameraSynthesizer().add_ring(n=4, radius=1.2, height=0.3, lens=WEBCAM_NO_K3).build()
 
     wand_separation = 0.50
     markers: dict[int, ArucoMarker] = {

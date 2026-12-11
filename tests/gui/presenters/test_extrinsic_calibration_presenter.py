@@ -279,6 +279,11 @@ def test_intrinsic_refinement_skipped_surfaces_warning_and_locked_source(qapp, t
     emitted: list[CalibrationQualityData] = []
     presenter.quality_updated.connect(emitted.append)
 
+    from dataclasses import replace as dc_replace
+    from caliscope.core.capture_volume import OptimizationStatus
+
+    all_cam_ids = frozenset(cv.camera_array.posed_cameras.keys())
+
     skipped_run = CalibrationRun(
         capture_volume=cv,
         synthesized_cam_ids=frozenset(),
@@ -286,6 +291,8 @@ def test_intrinsic_refinement_skipped_surfaces_warning_and_locked_source(qapp, t
         intrinsic_estimates=estimates,
         intrinsic_refinement_skipped=True,
         depth_ratios=((0, 1.4), (1, 2.5), (2, float("nan"))),
+        refined_cam_ids=frozenset(),
+        refine_requested=True,
     )
     presenter._on_calibration_completed(skipped_run)
 
@@ -296,23 +303,103 @@ def test_intrinsic_refinement_skipped_surfaces_warning_and_locked_source(qapp, t
     )
     assert not any("cam 1" in w for w in data.warnings)
     assert all(row.source == "locked" for row in data.camera_rows)
+    assert all(row.delta_f is None for row in data.camera_rows)
+    assert all("depth ratio" in row.source_tooltip for row in data.camera_rows)
 
     # Filter-and-reoptimize with refine_intrinsics=True clears the skipped banner and updates labels.
+    cv_refined = dc_replace(
+        cv,
+        _optimization_status=OptimizationStatus(
+            converged=True,
+            termination_reason="converged_ftol",
+            iterations=5,
+            final_cost=0.1,
+            refine_requested=True,
+            refined_cam_ids=all_cam_ids,
+        ),
+    )
     presenter._pending_reoptimize_refined = True
-    presenter._on_reoptimization_completed(cv)
+    presenter._on_reoptimization_completed(cv_refined)
     data_reopt = emitted[-1]
     assert not any("Intrinsic refinement skipped" in w for w in data_reopt.warnings)
     assert all(row.source == "refined" for row in data_reopt.camera_rows)
 
+    # Subsequent filter pass with refine_intrinsics=False keeps cumulative 'refined' badge and deltas.
+    cv_locked_pass = dc_replace(
+        cv,
+        _optimization_status=OptimizationStatus(
+            converged=True,
+            termination_reason="converged_ftol",
+            iterations=3,
+            final_cost=0.1,
+            refine_requested=False,
+            refined_cam_ids=frozenset(),
+        ),
+    )
+    presenter.set_refine_intrinsics(False)
+    presenter._pending_reoptimize_refined = False
+    presenter._on_reoptimization_completed(cv_locked_pass)
+    data_after_locked_filter = emitted[-1]
+    assert all(row.source == "refined" for row in data_after_locked_filter.camera_rows)
+    assert all(row.delta_f is not None for row in data_after_locked_filter.camera_rows)
+
     applied_run = CalibrationRun(
-        capture_volume=cv,
+        capture_volume=cv_refined,
         synthesized_cam_ids=frozenset(),
         dropped_static_markers=(),
         intrinsic_estimates=estimates,
         intrinsic_refinement_skipped=False,
+        refined_cam_ids=all_cam_ids,
+        refine_requested=True,
     )
     presenter._on_calibration_completed(applied_run)
 
     data_applied = emitted[-1]
     assert not any("Intrinsic refinement skipped" in w for w in data_applied.warnings)
     assert all(row.source == "refined" for row in data_applied.camera_rows)
+
+
+def test_nonzero_k3_lock_surfaces_warning_tooltip_and_works_after_reload(qapp, tmp_path):
+    """Nonzero-k3 cameras show locked badge, tooltip, no deltas, and Summary warning even after reload."""
+    from dataclasses import replace as dc_replace
+    import numpy as np
+    from caliscope.core.capture_volume import OptimizationStatus
+    from caliscope.gui.presenters.extrinsic_calibration_presenter import CalibrationQualityData
+
+    cv = _make_synthetic_capture_volume()
+    cam0 = cv.camera_array.cameras[0]
+    cam0.distortions = np.array([-0.1, 0.05, 0.0, 0.0, 0.08])
+
+    cv_reopt = dc_replace(
+        cv,
+        _optimization_status=OptimizationStatus(
+            converged=True,
+            termination_reason="converged_ftol",
+            iterations=5,
+            final_cost=0.1,
+            refine_requested=True,
+            refined_cam_ids=frozenset({1, 2}),
+            k3_locked_cam_ids=frozenset({0}),
+        ),
+    )
+
+    presenter = ExtrinsicCalibrationPresenter(
+        task_manager=MagicMock(),
+        camera_array=cv.camera_array,
+        image_points_path=tmp_path / "image_points.csv",
+    )
+    # Simulate reopened workspace: _calibration_run is None, user toggles checkbox off after completion.
+    emitted: list[CalibrationQualityData] = []
+    presenter.quality_updated.connect(emitted.append)
+
+    presenter._on_reoptimization_completed(cv_reopt)
+    assert len(emitted) >= 1
+    data = emitted[-1]
+    assert any("nonzero k3" in w and "cam 0" in w for w in data.warnings)
+
+    rows_by_id = {r.cam_id: r for r in data.camera_rows}
+    assert rows_by_id[0].source == "locked"
+    assert rows_by_id[0].delta_f is None
+    assert "nonzero k3" in rows_by_id[0].source_tooltip
+    assert rows_by_id[1].source == "refined"
+    assert rows_by_id[2].source == "refined"

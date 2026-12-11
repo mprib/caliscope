@@ -8,13 +8,19 @@ from caliscope.core.bundle_parameterization import BundleParameterization
 from caliscope.exceptions import CalibrationError
 
 
-def _make_camera(cam_id: int, fx: float = 800.0, fy: float = 750.0, fisheye: bool = False) -> CameraData:
+def _make_camera(
+    cam_id: int,
+    fx: float = 800.0,
+    fy: float = 750.0,
+    fisheye: bool = False,
+    k3: float = 0.0,
+) -> CameraData:
     cam = CameraData(cam_id=cam_id, size=(640, 480), fisheye=fisheye)
     cam.matrix = np.array([[fx, 0.0, 320.0], [0.0, fy, 240.0], [0.0, 0.0, 1.0]])
     if fisheye:
         cam.distortions = np.array([0.1, -0.05, 0.01, 0.002])
     else:
-        cam.distortions = np.array([-0.2, 0.1, 0.001, -0.001, 0.05])
+        cam.distortions = np.array([-0.2, 0.1, 0.001, -0.001, k3])
     cam.rotation = np.eye(3)
     cam.translation = np.array([float(cam_id), 0.0, 0.0])
     return cam
@@ -49,17 +55,52 @@ class TestPackUnpackRoundTrip:
 class TestVariableWidth:
     def test_mixed_free_locked(self):
         cam0 = _make_camera(0)
-        cam1 = _make_camera(1)
+        cam1 = _make_camera(1, k3=0.05)
         cam2 = _make_camera(2, fisheye=True)
         array = CameraArray({0: cam0, 1: cam1, 2: cam2})
 
         param = BundleParameterization.from_camera_array(array, n_points=10, refine_intrinsics=True)
 
         assert param.blocks[0].n_params == 9
-        assert param.blocks[1].n_params == 9
+        assert param.blocks[0].free_intrinsics is True
+        assert param.blocks[1].n_params == 6  # nonzero k3 locked
+        assert param.blocks[1].free_intrinsics is False
         assert param.blocks[2].n_params == 6  # fisheye always locked
-        assert param.n_camera_params == 9 + 9 + 6
-        assert param.camera_param_offsets == (0, 9, 18)
+        assert param.blocks[2].free_intrinsics is False
+        assert param.n_camera_params == 9 + 6 + 6
+        assert param.camera_param_offsets == (0, 9, 15)
+
+    def test_out_of_bounds_k1_or_k2_locked_and_boundary_eligible(self):
+        cam_oob_k1 = _make_camera(0)
+        cam_oob_k1.distortions = np.array([-1.2, 0.1, 0.0, 0.0, 0.0])
+        cam_oob_k2 = _make_camera(1)
+        cam_oob_k2.distortions = np.array([0.1, 2.1, 0.0, 0.0, 0.0])
+        cam_boundary = _make_camera(2)
+        cam_boundary.distortions = np.array([-1.0, 2.0, 0.0, 0.0, 0.0])
+
+        array = CameraArray({0: cam_oob_k1, 1: cam_oob_k2, 2: cam_boundary})
+        param = BundleParameterization.from_camera_array(array, n_points=5, refine_intrinsics=True)
+
+        assert param.blocks[0].free_intrinsics is False
+        assert param.blocks[1].free_intrinsics is False
+        assert param.blocks[2].free_intrinsics is True
+
+    def test_four_coef_and_row_vector_accepted_invalid_rejected(self):
+        cam_4 = _make_camera(0)
+        cam_4.distortions = np.array([[-0.2, 0.1, 0.001, -0.001]])  # (1, 4) row vector
+        param = BundleParameterization.from_camera_array(CameraArray({0: cam_4}), n_points=3, refine_intrinsics=True)
+        assert param.blocks[0].free_intrinsics is True
+        assert param.blocks[0].dist_fixed == (0.001, -0.001, 0.0)
+
+        for bad_dist in [
+            np.array([0.1]),  # 1-coef
+            np.array([0.1, -0.02, 0.0, 0.0, 0.03, 0.2, 0.0, 0.0]),  # 8-coef rational
+            np.array([0.1, np.nan, 0.0, 0.0, 0.0]),  # nonfinite
+        ]:
+            cam_bad = _make_camera(0)
+            cam_bad.distortions = bad_dist
+            with pytest.raises(CalibrationError):
+                BundleParameterization.from_camera_array(CameraArray({0: cam_bad}), n_points=3, refine_intrinsics=False)
 
 
 class TestPerturbedUnpack:

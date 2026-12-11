@@ -31,8 +31,8 @@ CAMERA_COLUMN_TOOLTIPS = {
     4: "Radial distortion coefficients",
     5: "Radial distortion coefficients",
     6: (
-        "How the camera's intrinsics were determined: 'provided (locked)' = used as-is, "
-        "'provided (refined)' = re-estimated during calibration, "
+        "How the camera's intrinsics were determined: 'locked' = provided intrinsics held fixed, "
+        "'refined' = re-estimated during calibration, "
         "'estimated' = no prior intrinsics available"
     ),
 }
@@ -261,7 +261,7 @@ class CalibrationQualityTabs(QWidget):
                 (f_text, align_r, f_tip),
                 (k1_text, align_r, k1_tip),
                 (k2_text, align_r, k2_tip),
-                (row.source, Qt.AlignmentFlag.AlignCenter, ""),
+                (row.source, Qt.AlignmentFlag.AlignCenter, row.source_tooltip),
             ]
             for col, (text, align, tip) in enumerate(cell_values):
                 item = QTableWidgetItem(text)

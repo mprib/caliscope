@@ -343,6 +343,12 @@ def print_extrinsic_report(capture_volume: CaptureVolume, *, console: Console | 
         c.print(f"    Status:          [{status_color}]{status_text}[/{status_color}] ({opt.termination_reason})")
         c.print(f"    Iterations:      {opt.iterations}")
         c.print(f"    Final cost:      {opt.final_cost:.6f}")
+        if opt.k3_locked_cam_ids:
+            cams_str = ", ".join(str(cid) for cid in sorted(opt.k3_locked_cam_ids))
+            c.print(f"    Intrinsics lock: [yellow]cam {cams_str} locked (nonzero k3)[/yellow]")
+        if opt.bounds_locked_cam_ids:
+            cams_str = ", ".join(str(cid) for cid in sorted(opt.bounds_locked_cam_ids))
+            c.print(f"    Intrinsics lock: [yellow]cam {cams_str} locked (k1/k2 outside bounds)[/yellow]")
     else:
         c.print("    Status:          [dim]not optimized[/dim]")
 

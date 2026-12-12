@@ -39,7 +39,7 @@ class SyntheticFixtureRepository:
             constraints.toml     (optional)
     """
 
-    def __init__(self, base_path: Path):
+    def __init__(self, base_path: Path) -> None:
         self.base_path = base_path
         self._camera_path = base_path / "camera_array.toml"
         self._world_points_path = base_path / "world_points.csv"

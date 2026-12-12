@@ -89,7 +89,7 @@ class LensModelVisualizer:
     BOUNDARY_COLOR = (255, 255, 0)  # BGR: cyan
     BOUNDARY_THICKNESS = 2
 
-    def __init__(self, camera: CameraData):
+    def __init__(self, camera: CameraData) -> None:
         """Initialize the visualizer.
 
         Args:

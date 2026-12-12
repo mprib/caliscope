@@ -29,7 +29,7 @@ class StereoPair:
     translation: np.ndarray
     rotation: np.ndarray
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Ensure translation is always shape (3,) and rotation is (3,3)."""
         # Squeeze translation to 1D if it's (3,1) or similar from OpenCV
         # Use object.__setattr__ because this is a frozen dataclass

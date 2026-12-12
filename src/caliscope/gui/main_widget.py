@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self) -> None:
         super(MainWindow, self).__init__()
 
         self.app_settings = rtoml.load(APP_SETTINGS_PATH)
@@ -126,7 +126,7 @@ class MainWindow(QMainWindow):
             if hasattr(self, name):
                 delattr(self, name)
 
-    def connect_menu_actions(self):
+    def connect_menu_actions(self) -> None:
         self.open_project_action.triggered.connect(self.create_new_project_folder)
         self.configure_paths_action.triggered.connect(self.open_configure_paths_dialog)
         app = QApplication.instance()
@@ -134,7 +134,7 @@ class MainWindow(QMainWindow):
         self.exit_pyxy3d_action.triggered.connect(app.quit)
         self.open_log_directory_action.triggered.connect(self.open_log_dir)
 
-    def build_menus(self):
+    def build_menus(self) -> None:
         # File Menu
         self.menu = self.menuBar()
 
@@ -559,12 +559,12 @@ class MainWindow(QMainWindow):
         if idx >= 0 and self.central_tab.isTabEnabled(idx):
             self.central_tab.setCurrentIndex(idx)
 
-    def add_to_recent_project(self, project_path: str):
+    def add_to_recent_project(self, project_path: str) -> None:
         recent_project_action = QAction(project_path, self)
         recent_project_action.triggered.connect(self.open_recent_project)
         self.open_recent_project_submenu.addAction(recent_project_action)
 
-    def open_recent_project(self):
+    def open_recent_project(self) -> None:
         action = self.sender()
         assert isinstance(action, QAction)
         project_path = action.text()
@@ -577,7 +577,7 @@ class MainWindow(QMainWindow):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_DIR))):
             logger.warning(f"Failed to open logging directory at {LOG_DIR}")
 
-    def create_new_project_folder(self):
+    def create_new_project_folder(self) -> None:
         default_folder = Path(self.app_settings["last_project_parent"])
         dialog = QFileDialog()
         path_to_folder = dialog.getExistingDirectory(
@@ -592,7 +592,7 @@ class MainWindow(QMainWindow):
             self.add_project_to_recent(path_to_folder)
             self.launch_workspace(path_to_folder)
 
-    def add_project_to_recent(self, folder_path):
+    def add_project_to_recent(self, folder_path: str) -> None:
         if str(folder_path) in self.app_settings["recent_projects"]:
             pass
         else:
@@ -601,13 +601,13 @@ class MainWindow(QMainWindow):
             self.update_app_settings()
             self.add_to_recent_project(folder_path)
 
-    def update_app_settings(self):
+    def update_app_settings(self) -> None:
         logger.info(f"Saving out app settings to {APP_SETTINGS_PATH}")
         with open(APP_SETTINGS_PATH, "w") as f:
             rtoml.dump(self.app_settings, f)
 
 
-def launch_main(workspace: str | None = None):
+def launch_main(workspace: str | None = None) -> None:
     from caliscope.gui.gc_confinement import disable, enable
 
     app = QApplication(sys.argv)

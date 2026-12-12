@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Tuple
@@ -159,7 +160,7 @@ class PairedPoseNetwork:
         return self._pairs.get((cam_id_a, cam_id_b))
 
     def get_best_anchored_camera_array(
-        self, main_group_cam_ids, camera_array
+        self, main_group_cam_ids: Iterable[int], camera_array: CameraArray
     ) -> tuple[int, Dict[int, CameraData]] | tuple[None, Dict[int, CameraData]]:
         # Find best anchor by trying each cam_id in the main group
         best_anchor = -1

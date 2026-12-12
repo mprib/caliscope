@@ -5,7 +5,7 @@ importing this package (e.g. via headless calibration code that needs only
 CancellationToken) does not require PySide6.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from caliscope.task_manager.cancellation import CancellationToken
 from caliscope.task_manager.task_state import TaskState
@@ -22,7 +22,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:
     if name == "TaskHandle":
         from caliscope.task_manager.task_handle import TaskHandle
 

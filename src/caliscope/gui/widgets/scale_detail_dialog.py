@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import QDialog, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from caliscope.core.scale_accuracy import VolumetricScaleReport
@@ -75,7 +75,7 @@ class ScaleDetailChartWidget(QWidget):
         """Highest valid slider position (domain upper bound)."""
         return max(len(self._valid_sync_indices) - 1, 0)
 
-    def paintEvent(self, event) -> None:  # noqa: ARG002
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: ARG002
         """Draw the chart with axes, gridlines, and data."""
         tokens = current_tokens()
         painter = QPainter(self)
@@ -297,7 +297,7 @@ class ScaleDetailChartWidget(QWidget):
         painter.setPen(pen)
         painter.drawLine(int(x), y_offset, int(x), y_offset + height)
 
-    def mouseMoveEvent(self, event) -> None:
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         """Show tooltip on hover."""
         if self._report is None or not self._position_data:
             return
@@ -313,7 +313,7 @@ class ScaleDetailChartWidget(QWidget):
         tooltip_text = f"frame {sync_index} · {pct:.2f}% · {mm:.1f} mm"
         QToolTip.showText(event.globalPos(), tooltip_text, self)
 
-    def mousePressEvent(self, event) -> None:
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         """Emit frame_clicked signal on click."""
         if not self._position_data:
             return

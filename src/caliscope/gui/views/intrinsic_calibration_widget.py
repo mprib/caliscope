@@ -12,7 +12,7 @@ from typing import Any
 import cv2
 from numpy.typing import NDArray
 from PySide6.QtCore import Qt, QThread, Signal, Slot
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QCloseEvent, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -56,7 +56,7 @@ class CalibrationResultsDisplay(QWidget):
     RMSE_EXCELLENT = 0.5  # pixels
     RMSE_ACCEPTABLE = 1.0  # pixels
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._info_labels: list[QLabel] = []
         self._last_rmse: float | None = None
@@ -368,7 +368,7 @@ class FrameRenderThread(QThread):
         presenter: IntrinsicCalibrationPresenter,
         pixmap_edge_length: int = 500,
         parent: QThread | None = None,
-    ):
+    ) -> None:
         super().__init__(parent)
         self._display_queue = display_queue
         self._camera = camera
@@ -559,7 +559,7 @@ class IntrinsicCalibrationWidget(QWidget):
         self,
         presenter: IntrinsicCalibrationPresenter,
         parent: QWidget | None = None,
-    ):
+    ) -> None:
         super().__init__(parent)
         self._presenter = presenter
 
@@ -774,7 +774,7 @@ class IntrinsicCalibrationWidget(QWidget):
         self._error_label.setText(f"Calibration failed: {error_msg}")
         self._error_label.show()
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Clean up on close."""
         self._render_thread.stop()
         self._render_thread.wait(2000)

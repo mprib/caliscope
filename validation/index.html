@@ -1,0 +1,1279 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Multicamera calibration and 3D motion capture for researchers">
+      
+      
+      
+        <link rel="canonical" href="https://mprib.github.io/caliscope/validation/">
+      
+      
+        <link rel="prev" href="../aruco_calibration_set/">
+      
+      
+        <link rel="next" href="../reconstruction/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../images/box3d-center.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Validation - Caliscope</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#validation" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Caliscope" class="md-header__button md-logo" aria-label="Caliscope" data-md-component="logo">
+      
+  <img src="../images/box3d-center.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Caliscope
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Validation
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="blue" data-md-color-accent="green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 6H7c-3.31 0-6 2.69-6 6s2.69 6 6 6h10c3.31 0 6-2.69 6-6s-2.69-6-6-6m0 10H7c-2.21 0-4-1.79-4-4s1.79-4 4-4h10c2.21 0 4 1.79 4 4s-1.79 4-4 4M7 9c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="blue" data-md-color-accent="green"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 7H7a5 5 0 0 0-5 5 5 5 0 0 0 5 5h10a5 5 0 0 0 5-5 5 5 0 0 0-5-5m0 8a3 3 0 0 1-3-3 3 3 0 0 1 3-3 3 3 0 0 1 3 3 3 3 0 0 1-3 3"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/mprib/caliscope" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    caliscope
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Caliscope" class="md-nav__button md-logo" aria-label="Caliscope" data-md-component="logo">
+      
+  <img src="../images/box3d-center.svg" alt="logo">
+
+    </a>
+    Caliscope
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/mprib/caliscope" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    caliscope
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../project_setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sample_project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sample Project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Calibration
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Calibration
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../calibration_targets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Calibration Targets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../intrinsic_calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Intrinsic Calibration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extrinsic_calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extrinsic Calibration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pose_based_calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pose-Based Calibration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extrinsic_calibration_reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extrinsic Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../aruco_calibration_set/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ArUco Calibration Set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validation
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#benchmark-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Benchmark setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#camera-geometry-and-3d-reconstructed-motion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Camera geometry and 3D reconstructed motion
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orienting-scaling-and-setting-floor-height-without-a-board" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Orienting, scaling, and setting floor height without a board
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upstream-models-and-licenses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upstream models and licenses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reconstruction
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reconstruction
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reconstruction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tracking & Triangulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../track_association/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cross-Camera Track Association (Experimental)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../onnx_trackers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom ONNX Trackers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scripting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scripting API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#benchmark-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Benchmark setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#camera-geometry-and-3d-reconstructed-motion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Camera geometry and 3D reconstructed motion
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orienting-scaling-and-setting-floor-height-without-a-board" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Orienting, scaling, and setting floor height without a board
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upstream-models-and-licenses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upstream models and licenses
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="validation">Validation<a class="headerlink" href="#validation" title="Permanent link">&para;</a></h1>
+<p>Caliscope v0.12.0 was compared against the Qualisys-aligned reference calibration supplied with the <a href="https://doi.org/10.15125/BATH-01258">BioCV Motion Capture Dataset</a> (Evans et al., 2024).
+This page summarizes how closely Caliscope's board and pose-based calibrations agree with BioCV's reference cameras.
+This includes the core camera pose extrinsic calibration, as well as board-free orientation, scaling, and floor-height steps.</p>
+<div class="admonition note">
+<p class="admonition-title">Manuscript in preparation</p>
+<p>This page summarizes the primary cohort results.
+A full validation manuscript with protocol details, per-activity breakdowns, and supplementary figures is in preparation.</p>
+</div>
+<h2 id="benchmark-setup">Benchmark setup<a class="headerlink" href="#benchmark-setup" title="Permanent link">&para;</a></h2>
+<p>The comparison used 13 participants from the BioCV dataset recorded with nine synchronized cameras across 116 trials (walking, running, submaximal and maximal countermovement jumping, and hopping).
+Each participant's marker-free walk in a straight line through the capture volume supplied the pose-based calibration input, and their marker-wearing walk served as the held-out walking test.</p>
+<p>To isolate camera placement from lens calibration and pose-detector noise, all three rigs (BioCV's reference, Caliscope board, and Caliscope pose-based) used BioCV's fixed lens intrinsics.
+Participants were tracked using <a href="https://github.com/Megvii-BaseDetection/YOLOX">YOLOX-M</a> for person detection and bounding boxes (Ge et al., 2021), <a href="https://github.com/ifzhang/ByteTrack">ByteTrack</a> to join bounding boxes across frames (Zhang et al., 2022), and <a href="https://github.com/open-mmlab/mmpose">RTMPose-m Halpe26</a> for 2D keypoint detection (Jiang et al., 2023).
+Every fourth frame of the original 200 Hz recording was sampled.</p>
+<p>Figure 1 shows how the two Caliscope workflows were built and placed into BioCV's coordinate frame:</p>
+<ul>
+<li><strong>Board calibration</strong> solved for camera poses and metric scale from BioCV's supplied 2D observations of a rigid 9 × 10 circle grid.
+  To place compared camera rigs in a common reference frame, triangulated board points from BioCV and Caliscope were aligned via a single rotation and translation.</li>
+<li><strong>Pose-based calibration</strong> solved for camera poses from one straight-line walk per participant.
+  Scale was set from BioCV's longest inter-camera distance, and a single rotation and translation aligned 12 joint trajectories from the BioCV and Caliscope pose-based camera rigs.</li>
+</ul>
+<p><img alt="Comparing Caliscope board and pose-based calibration workflows with BioCV" src="../images/validation_calibration_overview.svg" /></p>
+<p><strong>Figure 1. How Caliscope's board and pose-based calibrations were built and aligned to BioCV.</strong>
+In the board workflow (A), known spacing on BioCV's 9 × 10 circle grid fixes metric scale from supplied 2D board observations, and one rigid transform aligns the triangulated board points to BioCV.
+In the pose-based workflow (B), camera poses estimated from one marker-free walk are scaled by BioCV's longest inter-camera distance, and one rigid transform aligns 12 joint trajectories from that walk to BioCV.</p>
+<h2 id="camera-geometry-and-3d-reconstructed-motion">Camera geometry and 3D reconstructed motion<a class="headerlink" href="#camera-geometry-and-3d-reconstructed-motion" title="Permanent link">&para;</a></h2>
+<p>Camera poses tell you where each camera sits and where it points.
+What matters for motion analysis is where the body lands in 3D and what angles its joints make, so both are reported below.</p>
+<p>Because the pose-based calibration came from a person walking in a straight line down the lab walkway, we report 3D trajectory differences along three fixed room axes: <strong>forward/backward</strong> along that walkway (BioCV Y), <strong>left/right</strong> across it (BioCV X), and <strong>vertical</strong> from the floor (BioCV Z).
+Keeping those axes separate prevents errors along the walk direction from hiding in an overall average.</p>
+<p>Values in the table are <code>median [min, max]</code> of the 13 participant means.
+Camera differences were averaged across all nine cameras per participant.
+Trajectory offsets cover six bilateral joints (ankle, knee, hip, shoulder, elbow, and wrist), and 3D joint angles were calculated directly between adjacent limb segments (ankle, knee, hip, shoulder, and elbow) on all held-out frames where both calibrations produced a 3D point.</p>
+<table>
+<thead>
+<tr>
+<th>Difference from BioCV</th>
+<th style="text-align: right;">Board</th>
+<th style="text-align: right;">Pose-based (one walk)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Camera geometry</strong></td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td> Camera centre (mm)</td>
+<td style="text-align: right;">0.76 [0.29, 1.89]</td>
+<td style="text-align: right;">29.1 [14.3, 51.5]</td>
+</tr>
+<tr>
+<td> Camera orientation (°)</td>
+<td style="text-align: right;">0.007 [0.003, 0.017]</td>
+<td style="text-align: right;">0.25 [0.14, 0.44]</td>
+</tr>
+<tr>
+<td><strong>3D reconstructed motion (held-out trials, RMS)</strong></td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td> Joint trajectory, left/right (mm)</td>
+<td style="text-align: right;">0.2 [0.1, 0.5]</td>
+<td style="text-align: right;">1.5 [0.6, 2.6]</td>
+</tr>
+<tr>
+<td> Joint trajectory, forward/backward (mm)</td>
+<td style="text-align: right;">0.7 [0.4, 1.1]</td>
+<td style="text-align: right;">14.3 [2.6, 20.8]</td>
+</tr>
+<tr>
+<td> Joint trajectory, vertical (mm)</td>
+<td style="text-align: right;">0.2 [0.1, 0.4]</td>
+<td style="text-align: right;">2.1 [1.1, 3.2]</td>
+</tr>
+<tr>
+<td> Joint angle (°)</td>
+<td style="text-align: right;">0.09 [0.05, 0.13]</td>
+<td style="text-align: right;">0.18 [0.09, 0.26]</td>
+</tr>
+</tbody>
+</table>
+<p>Board calibration matched BioCV closely: median camera-centre difference was 0.76 mm (largest participant mean 1.89 mm), trajectory medians stayed within 0.7 mm on every axis, and joint angles agreed to 0.09° RMS.</p>
+<p>Pose-based calibration from one walk placed cameras a median of 29.1 mm from BioCV, with nearly all of the position error along the forward/backward (walkway) axis.
+Across trials and joints, every participant's mean stayed within 0.26° for joint angles and within 3.2 mm left/right and vertically.
+Individual activities and joints could be larger (for example, the median ankle angle difference during marker-free running was 0.89° RMS).</p>
+<p>On the held-out walk, the forward/backward offset depended on where the person was along the walkway (Figure 2).
+Across the 13 participants, the median offset dipped to −15.4 mm near the middle of the walkway and rose to +4.9 mm at the negative end and +10.9 mm at the positive end, while left/right and vertical offsets stayed near zero.
+Because nearby landmarks shifted together, body posture and joint angles changed far less than global position.
+A potential reason is that one straight walk keeps most 2D keypoints in a narrow corridor along a single axis; wider or multi-directional calibration movements may produce different results.</p>
+<p><img alt="Walkway offset across 13 participants" src="../images/validation_walkway_offset.png" /></p>
+<p><strong>Figure 2. Board calibration stayed close to BioCV along the walkway, whereas single-walk pose-based calibration shifted positions along the walkway axis (Y) depending on location while keeping body configuration intact.</strong>
+(A) Side view of one exemplar walking trial at three instants (#1 to #3), with the dotted line showing the pelvis path and boxes marking the leading foot.
+(B) Leading foot at each instant, centred on the BioCV foot.
+(C) Signed offset (Caliscope minus BioCV, averaged over 12 joints) across all 13 participants: thin lines are 0.7 m running medians for each participant, bold lines are cohort medians where at least six participants contribute, and circles mark instants #1 to #3 from the exemplar trial.</p>
+<p>Lower 2D reprojection error did not mean better 3D camera geometry.
+In every activity, pose-based calibration reprojected held-out keypoints 0.13 to 0.33 pixels more closely than BioCV despite its 29.1 mm camera-centre difference.
+Reprojection checks how well 3D points project back into the images; verifying 3D rig geometry requires an independent reference.</p>
+<h2 id="orienting-scaling-and-setting-floor-height-without-a-board">Orienting, scaling, and setting floor height without a board<a class="headerlink" href="#orienting-scaling-and-setting-floor-height-without-a-board" title="Permanent link">&para;</a></h2>
+<p>Without a calibration board, a pose-based capture volume has no built-in vertical axis, physical scale, or floor height.
+We tested Caliscope's three board-free steps separately on the marker-free walks triangulated directly with BioCV's cameras (<code>+Z</code> vertical, <code>z = 0</code> at the force plates).
+Values below are <code>mean ± SD</code> across the 13 participants (Figure 3).</p>
+<ul>
+<li><strong>Vertical orientation (<a href="https://github.com/cvg/GeoCalib">GeoCalib</a>, Veicht et al., 2025):</strong> Averaging vertical estimates across nine cameras cut mean error 4.5-fold, from 1.23 ± 0.82° per camera (117 camera estimates) to 0.27 ± 0.15° per rig (13 rigs).</li>
+<li><strong>Scale from measured height:</strong> Summing RTMPose-m (Halpe26) body segments on each complete walking frame and scaling the median to measured height gave a signed scale error of +1.13 ± 0.90% (absolute error 1.18 ± 0.83%).
+  Because the summed segments were slightly shorter than measured height, the scaled volume came out about 1% too large on average.</li>
+<li><strong>Floor height from low keypoints:</strong> Relative to BioCV's force plates (<code>z = 0</code>), the lower-1<sup>st</sup>-percentile keypoint height sat +23.6 ± 5.8 mm above the plates (placing the person too low unless padded upward).
+  The single-lowest-point default dipped −16.2 ± 9.9 mm below the plates (lifting the person above the floor when grounded to zero).</li>
+</ul>
+<p>In the current scripting API, these steps correspond to <code>estimate_vertical</code>, <code>CaptureVolume.scaled(Stature(...))</code>, and <code>grounded(mode=...)</code>.</p>
+<p><img alt="Board-free orienting, scaling, and ground-plane estimation across 13 participants" src="../images/validation_world_frame.png" /></p>
+<p><strong>Figure 3. Averaging GeoCalib vertical estimates across nine cameras reduced mean vertical error to 0.27°, whereas height-based scaling (+1.13%) and lower-1<sup>st</sup>-percentile floor estimation (+23.6 mm) showed systematic offsets.</strong>
+(A) Illustration of the board-free workflow on one exemplar walk.
+(B to D) Independent benchmarks of each step on BioCV-triangulated walks: (B) single-camera versus nine-camera vertical error, (C) height-based scale error, and (D) lower-1<sup>st</sup>-percentile floor height relative to the force plates.
+Boxes show interquartile range and median, whiskers span min to max, dots show individual estimates, and labels report <code>mean ± SD</code>.</p>
+<h2 id="upstream-models-and-licenses">Upstream models and licenses<a class="headerlink" href="#upstream-models-and-licenses" title="Permanent link">&para;</a></h2>
+<p>Caliscope itself is licensed under <a href="https://opensource.org/license/bsd-2-clause/">BSD 2-Clause</a>.
+Figures on this page are derived from the BioCV dataset (Evans et al., 2024) and fall outside the BSD-2-Clause code license.
+Optional models downloaded on first use (YOLOX, RTMPose, and GeoCalib) carry their own upstream licenses.
+Caliscope implements ByteTrack locally and lists its upstream license for attribution.</p>
+<table>
+<thead>
+<tr>
+<th>Tool / model</th>
+<th>Role in benchmark</th>
+<th>Upstream license</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Megvii-BaseDetection/YOLOX">YOLOX-M</a> (Megvii)</td>
+<td>Person detection</td>
+<td><a href="https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE">Apache-2.0</a></td>
+</tr>
+<tr>
+<td><a href="https://github.com/ifzhang/ByteTrack">ByteTrack</a> (algorithm)</td>
+<td>Single-camera track association</td>
+<td><a href="https://github.com/ifzhang/ByteTrack/blob/main/LICENSE">MIT</a></td>
+</tr>
+<tr>
+<td><a href="https://github.com/open-mmlab/mmpose">RTMPose-m Halpe26</a> (OpenMMLab MMPose)</td>
+<td>2D pose estimation</td>
+<td><a href="https://github.com/open-mmlab/mmpose/blob/main/LICENSE">Apache-2.0</a></td>
+</tr>
+<tr>
+<td><a href="https://github.com/cvg/GeoCalib">GeoCalib</a> (ETH Zurich CVG)</td>
+<td>Single-image vertical estimation</td>
+<td><a href="https://github.com/cvg/GeoCalib/blob/main/LICENSE">Apache-2.0</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Evans, M., Needham, L., Wade, L., Parsons, M., Colyer, S., McGuigan, P., Bilzon, J., &amp; Cosker, D. (2024). Synchronised video, motion capture and force plate dataset for validating markerless human movement analysis. <em>Scientific Data</em>, 11(1), 1300. <a href="https://doi.org/10.1038/s41597-024-04077-3">https://doi.org/10.1038/s41597-024-04077-3</a> (Dataset record: <a href="https://doi.org/10.15125/BATH-01258">https://doi.org/10.15125/BATH-01258</a>)</li>
+<li>Ge, Z., Liu, S., Wang, F., Li, Z., &amp; Sun, J. (2021). YOLOX: Exceeding YOLO Series in 2021. <em>arXiv:2107.08430</em>. <a href="https://doi.org/10.48550/arXiv.2107.08430">https://doi.org/10.48550/arXiv.2107.08430</a></li>
+<li>Jiang, T., Lu, P., Zhang, L., Ma, N., Han, R., Lyu, C., Li, Y., &amp; Chen, K. (2023). RTMPose: Real-Time Multi-Person Pose Estimation Based on MMPose. <em>arXiv:2303.07399</em>. <a href="https://doi.org/10.48550/arXiv.2303.07399">https://doi.org/10.48550/arXiv.2303.07399</a></li>
+<li>Veicht, A., Sarlin, P.-E., Lindenberger, P., &amp; Pollefeys, M. (2025). GeoCalib: Learning Single-Image Calibration with Geometric Optimization. In <em>Computer Vision - ECCV 2024</em> (pp. 1–20). Springer. <a href="https://doi.org/10.1007/978-3-031-73661-2_1">https://doi.org/10.1007/978-3-031-73661-2_1</a></li>
+<li>Zhang, Y., Sun, P., Jiang, Y., Yu, D., Weng, F., Yuan, Z., Luo, P., Liu, W., &amp; Wang, X. (2022). ByteTrack: Multi-Object Tracking by Associating Every Detection Box. In <em>Computer Vision - ECCV 2022</em> (pp. 1–21). Springer. <a href="https://doi.org/10.1007/978-3-031-20047-2_1">https://doi.org/10.1007/978-3-031-20047-2_1</a></li>
+</ul>
+
+
+
+
+
+
+
+  
+    
+  
+  
+
+
+  <aside class="md-source-file">
+    
+      
+  <span class="md-source-file__fact">
+    <span class="md-icon" title="Last update">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
+    </span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 12, 2026 04:17:23 UTC">December 12, 2026</span>
+  </span>
+
+    
+    
+    
+    
+  </aside>
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      &copy; 2026 <a href="https://github.com/mprib"  target="_blank" rel="noopener">Mac Prible</a>
+
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,32 @@
+# Caliscope
+
+> Multicamera calibration and 3D motion capture for researchers
+
+Full single-file Markdown export: [https://mprib.github.io/caliscope/llms-full.txt](https://mprib.github.io/caliscope/llms-full.txt)
+
+## Documentation
+
+- [Home](https://mprib.github.io/caliscope/index.md): Caliscope calibrates multicamera rigs for 3D motion capture.
+- [Installation](https://mprib.github.io/caliscope/installation.md): We recommend installing Caliscope using uv, a fast Python package manager that handles virtual environments and dependency resolution.
+- [Validation](https://mprib.github.io/caliscope/validation.md): Caliscope v0.12.0 was compared against the Qualisys-aligned reference calibration supplied with the BioCV Motion Capture Dataset (Evans et al., 2024).
+- [Scripting API](https://mprib.github.io/caliscope/scripting.md): Caliscope's calibration pipeline is available as Python functions.
+
+## Getting Started
+
+- [Project Setup](https://mprib.github.io/caliscope/project_setup.md): This document explains how to structure your workspace for multicamera calibration and motion capture with Caliscope.
+- [Sample Project](https://mprib.github.io/caliscope/sample_project.md): A sample dataset demonstrating the calibration workflow is available for download.
+
+## Calibration
+
+- [Calibration Targets](https://mprib.github.io/caliscope/calibration_targets.md): GUI calibration uses a physical target with known geometry.
+- [Intrinsic Calibration](https://mprib.github.io/caliscope/intrinsic_calibration.md): Intrinsic calibration determines the internal optical properties of each camera: the focal length (in pixels), the optical center (where the camera's optical axis intersects the sensor), and the lens distortion coefficients that correct barrel and pincushion distortion.
+- [Extrinsic Calibration](https://mprib.github.io/caliscope/extrinsic_calibration.md): Extrinsic calibration determines the position and orientation of every camera in a common 3D coordinate frame.
+- [Pose-Based Calibration](https://mprib.github.io/caliscope/pose_based_calibration.md): Pose-based calibration is a scripting alternative to board-based calibration.
+- [Extrinsic Reference](https://mprib.github.io/caliscope/extrinsic_calibration_reference.md): This page covers the mechanics behind extrinsic calibration: intrinsic refinement, the depth-ratio check, skipping intrinsic calibration, and quality metrics.
+- [ArUco Calibration Set](https://mprib.github.io/caliscope/aruco_calibration_set.md): Extrinsic calibration with ArUco markers is configured through a TOML file: calibration/targets/aruco_marker_set.toml.
+
+## Reconstruction
+
+- [Tracking & Triangulation](https://mprib.github.io/caliscope/reconstruction.md): Use this pipeline to inspect calibration quality and export landmarks.
+- [Cross-Camera Track Association (Experimental)](https://mprib.github.io/caliscope/track_association.md): Person tracking gives each person a track ID that is local to one camera.
+- [Custom ONNX Trackers](https://mprib.github.io/caliscope/onnx_trackers.md): Caliscope can load custom ONNX pose estimation models for 2D landmark tracking.

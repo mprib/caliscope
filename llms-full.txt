@@ -1,0 +1,2566 @@
+# Caliscope
+
+> Multicamera calibration and 3D motion capture for researchers
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/index.md -->
+
+# Caliscope
+
+Caliscope calibrates multicamera rigs for 3D motion capture.
+It estimates each camera's lens parameters and 3D pose so downstream tools can triangulate accurately.
+Licensed under BSD-2-Clause.
+
+## How it works
+
+Triangulating a 3D point from multiple cameras requires knowing each camera's optical properties and where it sits in space.
+Measuring those by hand is impractical, so Caliscope recovers them from video.
+
+Calibration has three steps.
+First, intrinsic calibration estimates each camera's focal length and lens distortion individually.
+Next, extrinsic calibration finds where the cameras sit relative to each other using bundle adjustment across shared views.
+Finally, you align the rig to a usable world coordinate frame with vertical pointing up, distances in meters, and the floor at zero.
+
+You can run the workflow in the desktop app, which visualizes each step, or from Python using the [Scripting API](scripting.md).
+
+## Calibrating with a target
+
+Print a ChArUco board, an ArUco marker, or a chessboard, and move it through the capture volume.
+Every camera does not need to see the target at the same time.
+A single marker on a sheet of paper can calibrate a rig when it connects all the cameras through synchronized pairwise views.
+For surround rigs where cameras face each other, a double-sided board links opposing views.
+
+## Calibrating without a target
+
+From Python, you can also calibrate camera positions from synchronized video of a person moving through the volume, using pose keypoints instead of a board.
+This workflow requires calibrated lens intrinsics.
+The scene then supplies the world frame using estimated vertical, a known distance for scale, and the floor height.
+See the [Pose-Based Calibration guide](pose_based_calibration.md) to run this workflow from Python, or [Validation](validation.md) for benchmark results against BioCV.
+To see it run end to end on public sample video, install a tracking extra and run `caliscope demo` (see [Installation](installation.md#5-launch-from-the-command-line)).
+
+## Output
+
+The desktop app saves the calibrated rig as `camera_array.toml` in the workspace folder and exports an aniposelib-compatible copy (`camera_array_aniposelib.toml`) for tools such as [Pose2Sim](https://github.com/perfanalytics/pose2sim) and [anipose](https://anipose.readthedocs.io/).
+
+Caliscope also includes a basic reconstruction pipeline for checking calibration quality and exporting 3D landmarks.
+For full 3D pose and biomechanical analysis, use Pose2Sim or anipose.
+
+## Getting started
+
+- [Installation](installation.md) covers setup.
+- [Project Setup](project_setup.md) explains the workspace layout.
+- The [sample project](sample_project.md) includes downloadable video to test the full pipeline.
+- The [Scripting API](scripting.md) documents the Python workflow.
+
+Questions: [Discussions](https://github.com/mprib/caliscope/discussions).
+Bugs: [Issues](https://github.com/mprib/caliscope/issues).
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/installation.md -->
+
+# Installation
+
+We recommend installing Caliscope using `uv`, a fast Python package manager that handles virtual environments and dependency resolution.
+
+!!! note
+    This documentation tracks the development version on `main`. The latest PyPI release may differ slightly, including which install extras are available. If a command here does not work against your installed version, check that you are on the current release.
+
+## 1. Check for `uv`
+
+First, check if you already have `uv` installed by running the following command in your terminal:
+
+```bash
+uv --version
+```
+
+If a version number is printed (e.g., `uv 0.8.5`), you can skip to step 3. If you see an error that the command is not found, please proceed to the next step.
+
+## 2. Install `uv` (if needed)
+
+If you don't have `uv` installed, you can install it with a single command.
+
+=== "Windows"
+
+    ```powershell
+    powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+    ```
+
+=== "macOS & Linux"
+
+    ```bash
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    ```
+
+## 3. Create a virtual environment
+
+Install Caliscope within a virtual environment to avoid conflicts with other packages.
+Caliscope supports Python 3.11 through 3.14.
+
+=== "Windows"
+
+    ```bash
+    # Navigate to the directory that will hold your project
+    cd path\to\your\project
+
+    # Create a virtual environment using Python 3.12
+    uv venv --python 3.12
+
+    # Activate the virtual environment
+    .\.venv\Scripts\activate
+    ```
+
+=== "macOS"
+
+    ```bash
+    # Navigate to the directory that will hold your project
+    cd path/to/your/project
+
+    # Create a virtual environment using Python 3.12
+    uv venv --python 3.12
+
+    # Activate the virtual environment
+    source .venv/bin/activate
+    ```
+
+=== "Linux"
+
+    ```bash
+    # Install prerequisite packages for GUI display (Ubuntu/Debian)
+    sudo apt-get update
+    sudo apt-get install --fix-missing libgl1-mesa-dev
+
+    # Navigate to the directory that will hold your project
+    cd path/to/your/project
+
+    # Create a virtual environment using Python 3.12
+    uv venv --python 3.12
+
+    # Activate the virtual environment
+    source .venv/bin/activate
+    ```
+
+## 4. Install Caliscope
+
+With your virtual environment activated, you can now install Caliscope using `uv`.
+
+For the **desktop app** (GUI with 3D visualization and ONNX pose tracking):
+
+```bash
+uv pip install "caliscope[gui]"
+```
+
+For **scripting and library use** (no GUI dependencies):
+
+```bash
+uv pip install caliscope
+```
+
+For **headless pose tracking** (scripting install plus ONNX inference, no GUI):
+
+```bash
+uv pip install "caliscope[tracking]"
+```
+
+For **headless pose tracking on an NVIDIA GPU**:
+
+```bash
+uv pip install "caliscope[tracking-gpu]"
+```
+
+Caliscope tries CUDA when ONNX Runtime exposes it and falls back to CPU if CUDA does not initialize.
+
+The quotes keep shells such as zsh, the macOS default, from treating the square brackets as a filename pattern.
+
+The standard install includes the calibration pipeline (intrinsic and extrinsic) and the scripting API (`caliscope.api`).
+The `[tracking]` extra adds `onnxruntime` for neural pose tracking.
+The `[gui]` extra includes `[tracking]` and adds the PySide6 desktop interface and 3D visualization.
+The `[tracking-gpu]` extra adds `onnxruntime-gpu` instead.
+
+!!! warning "Install one ONNX Runtime build per environment"
+    `onnxruntime` and `onnxruntime-gpu` both import as `onnxruntime`, so `[tracking-gpu]` cannot share an environment with `[tracking]` or `[gui]` (which installs `[tracking]`).
+    Use `[tracking-gpu]` in a separate environment for headless scripting.
+
+See [Custom ONNX Trackers](onnx_trackers.md) for details on pose model setup.
+
+## 5. Launch from the command line
+
+With the package installed and the virtual environment activated, the main GUI can be launched by running:
+
+```bash
+caliscope
+```
+
+To try pose-based calibration on public sample video, run:
+
+```bash
+caliscope demo
+```
+
+The demo downloads a short four-camera clip from Pose2Sim and the required models (about 260 MB on first run), calibrates the cameras from a walking person, and opens the result in your web browser.
+It needs one of the `[tracking]`, `[tracking-gpu]`, or `[gui]` extras.
+
+## Troubleshooting
+
+If a 3D view in the desktop app stays blank or reports that OpenGL is unavailable, update your graphics driver and restart Caliscope.
+
+Earlier versions read a `force_cpu_rendering` option from `settings.toml`.
+That option has been removed, and Caliscope ignores it if it remains in the file.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/project_setup.md -->
+
+# Workspace Setup
+
+This document explains how to structure your workspace for multicamera calibration and motion capture with Caliscope.
+
+## Initial Project Structure
+
+Caliscope creates the default input folders when you open a workspace.
+Generated results and calibration exports appear after processing.
+
+```
+workspace/
+├── calibration/
+│   ├── targets/          # Calibration target configurations (created when a target is saved)
+│   ├── intrinsic/        # Per-camera calibration videos (unsynchronized)
+│   └── extrinsic/        # Multi-camera calibration videos (synchronized)
+├── recordings/           # Motion capture sessions
+├── outputs/              # Generated results (see below)
+├── project_settings.toml           # Project settings, including external input paths
+├── camera_array.toml               # Calibrated camera parameters
+└── camera_array_aniposelib.toml    # Aniposelib-compatible export
+```
+
+Caliscope skips creating `calibration/intrinsic/` or `calibration/extrinsic/` when you point that source at an external folder (see [External Video Paths](#external-video-paths-and-custom-camera-filenames)).
+
+The application monitors these directories and automatically updates when files are added or changed.
+
+## Camera Identification
+
+Cameras are identified by integer IDs assigned through your video file naming.
+Video files must follow the naming convention `cam_N.mp4`, where N is the camera ID (e.g., `cam_0.mp4`, `cam_1.mp4`, `cam_2.mp4`).
+
+- Camera IDs can be any non-negative integer
+- Camera IDs do not need to be contiguous (e.g., `cam_0.mp4`, `cam_3.mp4`, `cam_7.mp4` is valid)
+- The camera set is determined from the files present in the extrinsic calibration directory
+- Camera IDs must remain consistent across intrinsic calibration, extrinsic calibration, and recording sessions
+
+## Stage 1: Intrinsic Calibration
+
+Intrinsic calibration determines each camera's internal properties (focal length, principal point, lens distortion).
+
+Place one video per camera in `calibration/intrinsic/`.
+These videos **do not need to be synchronized**.
+Each video should show a calibration target (ChArUco board or chessboard) being moved throughout the camera's field of view.
+ArUco markers are supported for extrinsic calibration only.
+
+```
+workspace/
+└── calibration/
+    └── intrinsic/
+        ├── cam_0.mp4     # Individual camera recordings
+        ├── cam_1.mp4     # No synchronization required
+        └── cam_2.mp4
+```
+
+After calibration, each camera's intrinsic parameters are stored internally for use in extrinsic calibration.
+
+### Extrinsic-Only Projects
+
+The `calibration/intrinsic/` directory can be left empty.
+Caliscope can recover camera intrinsics during extrinsic calibration, provided the capture meets [the prerequisites](extrinsic_calibration_reference.md#skipping-intrinsic-calibration), most notably a target moved toward and away from each camera, and no fisheye cameras.
+The minimal project layout is then:
+
+```
+workspace/
+├── calibration/
+│   ├── targets/
+│   └── extrinsic/
+│       ├── cam_0.mp4
+│       ├── cam_1.mp4
+│       └── cam_2.mp4
+└── recordings/
+```
+
+The camera set is always derived from the files in `calibration/extrinsic/`, so nothing else changes: synchronization, extraction, and calibration work the same way.
+
+## Stage 2: Extrinsic Calibration
+
+Extrinsic calibration determines the spatial relationship between cameras (their positions and orientations in 3D space).
+
+Place synchronized videos in `calibration/extrinsic/`.
+All cameras must observe the same physical space during the same time period.
+
+```
+workspace/
+└── calibration/
+    └── extrinsic/
+        ├── cam_0.mp4
+        ├── cam_1.mp4
+        ├── cam_2.mp4
+        └── timestamps.csv      # Optional: per-frame timing data
+```
+
+### Frame Synchronization
+
+If your cameras are hardware-synchronized (same frame count in every file), Caliscope aligns them automatically.
+
+!!! warning "Non-synchronized cameras"
+    If your cameras are not hardware-synchronized, include a `timestamps.csv` with per-frame timing.
+    Without it, Caliscope infers timestamps by spreading each camera's frames over the mean clip duration.
+    This assumes aligned starts and works for clips with matching frame rates and frame counts.
+    Caliscope warns when frame counts differ or frame rates differ by at least 1%.
+
+### `timestamps.csv` Format
+
+The file must have two columns: `cam_id` and `frame_time`.
+
+```csv
+cam_id,frame_time
+0,927387.33536115
+1,927387.50128975
+2,927387.3530109001
+0,927387.50643105
+1,927387.51819965
+2,927387.5063038999
+0,927387.6684489499
+1,927387.66848565
+...
+```
+
+- **cam_id**: Must match the camera IDs from your video filenames
+- **frame_time**: Numerical timestamp for when the frame was captured (e.g., from Python's `time.perf_counter()`)
+- Rows can be in any order
+- Cameras do not need the same number of frames or the same start time
+
+Caliscope automatically aligns the videos during processing, inserting blank frames where necessary to maintain temporal correspondence.
+
+### Calibration Output
+
+After extrinsic calibration finishes, Caliscope writes generated files under `outputs/`, plus `camera_array.toml` and `camera_array_aniposelib.toml` in the workspace folder.
+Input video directories stay read-only.
+
+```
+workspace/
+└── outputs/
+    ├── intrinsic/
+    │   └── reports/
+    │       └── cam_0.toml           # Per-camera intrinsic calibration report
+    └── extrinsic/
+        ├── CHARUCO/                 # Extraction output (tracker name varies)
+        │   └── image_points.csv
+        └── capture_volume/          # Calibration result
+            ├── camera_array.toml
+            ├── image_points.csv
+            └── world_points.csv
+```
+
+The `outputs/extrinsic/capture_volume/` directory holds the calibrated camera system used for 3D reconstruction.
+Scripts can load calibration results with `CameraArray.from_toml()` and save with `CaptureVolume.save()`.
+
+## Stage 3: Recording and Reconstruction
+
+For each motion capture session, create a subfolder inside `recordings/` and place synchronized videos in it.
+The same synchronization rules apply: provide a `timestamps.csv` if you have per-frame timing, or Caliscope infers frame times in memory from the video files (see [Frame Synchronization](#frame-synchronization)).
+
+```
+workspace/
+└── recordings/
+    └── walking_trial/              # Name the folder descriptively
+        ├── cam_0.mp4
+        ├── cam_1.mp4
+        ├── cam_2.mp4
+        └── timestamps.csv          # Optional: same format as extrinsic
+```
+
+After reconstruction finishes, Caliscope writes the output files under `outputs/recordings/`:
+
+```
+workspace/
+└── outputs/
+    └── recordings/
+        └── walking_trial/
+            └── ONNX_rtmpose_t_halpe26/          # Output subdirectory (tracker name)
+                ├── camera_array.toml            # Snapshot of calibration used
+                ├── xy_ONNX_rtmpose_t_halpe26.csv
+                ├── xyz_ONNX_rtmpose_t_halpe26.csv
+                ├── xyz_ONNX_rtmpose_t_halpe26_labelled.csv
+                └── xyz_ONNX_rtmpose_t_halpe26.trc
+```
+
+## External Video Paths and Custom Camera Filenames
+
+You do not need to copy or rename raw videos into the workspace.
+Open **File -> Configure Paths...** to point intrinsic calibration, extrinsic calibration, or recording sessions to external folders and inspect which camera files are found or missing before reloading.
+
+- **External folders:** select any source in the left list and browse to a folder on disk or a network share.
+  Use **+ Add Recording...** to add an external recording session folder or import a folder of recording subfolders.
+- **Project-wide camera filenames:** by default, folder sources expect `cam_N.mp4`.
+  Click **Edit Filenames...** (or follow the prompt when a folder contains other videos) to map each camera ID to an exact filename such as `front.mp4` or `right_top.mp4` across every folder in the project.
+- **Per-camera relinking:** click **Relink...** on any row in the resolved camera table to point a single camera in that source at a different video file, and click the revert button to return to the folder rule.
+
+Caliscope saves these overrides under `[inputs]` in `project_settings.toml` and reloads the workspace when you click **Apply & Reload**.
+Caliscope keeps generated results in the workspace and leaves external video folders untouched.
+
+```toml
+[inputs.camera_filenames]
+"0" = "front.mp4"
+"1" = "right_top.mp4"
+
+[inputs.extrinsic]
+folder = "/data/rig_a/extrinsics"
+
+[inputs.recordings.walk_01.files]
+"0" = "/data/day1/front.mp4"
+"1" = "/data/backup/right_top_fix.mp4"
+```
+
+## Output Files
+
+See [Reconstruction](reconstruction.md#output-files) for output file format details.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/sample_project.md -->
+
+# Sample Project
+
+A sample dataset demonstrating the calibration workflow is available for [download](https://github.com/mprib/caliscope/releases/download/v0.8.0/lab_test_data.zip).
+
+The sample project is a 5-camera setup with charuco extrinsic calibration.
+The cameras were not hardware-synchronized, so the data includes a `timestamps.csv` for frame alignment.
+It contains raw input data only: intrinsic calibration videos, extrinsic calibration videos, and one walking recording.
+You configure calibration targets and run the pipeline yourself.
+
+The intrinsic calibration videos use a chessboard rather than a charuco board.
+A chessboard only yields points when the whole board is visible, so it gives up frames a charuco board would keep.
+The extrinsic calibration uses a charuco board.
+
+For a Python example, see [`scripts/demo_api.py`](https://github.com/mprib/caliscope/blob/main/scripts/demo_api.py).
+To use it with this dataset, change the project path and use a chessboard tracker for intrinsic calibration.
+The script is not included in the PyPI package.
+
+## Pose-based demo
+
+To try calibration without a board, run `caliscope demo`.
+It downloads Pose2Sim's single-person sample clip (four cameras) and calibrates the rig from a person walking through the scene.
+See [Pose-Based Calibration](pose_based_calibration.md#try-the-runnable-demo) for details.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/calibration_targets.md -->
+
+# Calibration Targets
+
+GUI calibration uses a physical target with known geometry.
+Some targets serve both intrinsic and extrinsic calibration; others serve only one.
+From Python, [pose-based calibration](pose_based_calibration.md) can solve camera poses from synchronized body keypoints without a physical target.
+
+| Target | Intrinsic | Extrinsic |
+|--------|-----------|-----------|
+| ChArUco Board | Yes | Yes |
+| ArUco Markers | No | Yes |
+| Chessboard | Yes | Scripting only |
+
+---
+
+## ChArUco Board
+
+The [ChArUco board](https://docs.opencv.org/3.4/df/d4a/tutorial_charuco_detection.html) is the recommended target.
+It combines a chessboard pattern with embedded ArUco markers, enabling both intrinsic and extrinsic calibration from the same target.
+The markers identify each corner, so a partial view of the board still yields usable points.
+
+### Configuration
+
+**Row and Column Count**: Number of squares in each dimension.
+
+!!! warning "Row and column count are not interchangeable"
+    An 8x5 board is not a 5x8 board.
+    Compare to the GUI preview if you purchased a pre-printed board.
+
+**Board Size** gives the target dimensions for the printed PNG.
+For extrinsic calibration, the measured square size entered in the GUI takes precedence.
+If you omit the square-size override when configuring the board from TOML or Python, Caliscope derives the square size from the board dimensions.
+
+**ArUco Scale**: Ratio of ArUco marker size to square size (default 0.75). Editable in the TOML files but not exposed in the GUI.
+
+**Board Inversion**: Swaps black and white to save ink. Caliscope inverts the image during detection when enabled.
+
+**Mirror Board**: Generates a flipped PNG for the back of a double-sided board.
+Cameras viewing opposite sides can calibrate against each other.
+
+Caliscope automatically builds rigidity constraints from the board's known corner geometry.
+
+### Two-Sided Boards and Thickness
+
+A zero-thickness board gives the best results: print the pattern and its mirror on paper, and press them back-to-back under glass or acrylic.
+Front and back detections then collapse to shared 3D points, which couples opposing cameras far more rigidly than any distance constraint.
+It also halves the camera floor, from four down to two.
+If you can build a thin board, do that and leave thickness at zero.
+
+If the board has a real substrate (foam core, gatorboard), set its thickness so the two faces are modeled as separate, rigidly linked point sets.
+Thickness is set in the charuco TOML (or via the scripting API):
+
+```toml
+# calibration/targets/extrinsic_charuco.toml
+thickness_cm = 0.6   # measured substrate thickness
+```
+
+There is deliberately no GUI field: the thickness is baked into the landmark data at extraction time, and an accidental edit after extraction makes that data wrong.
+
+When the extrinsic board is set to "same as intrinsic", the extrinsic role reads `intrinsic_charuco.toml`. Set the value there instead.
+
+When using a thick board:
+
+- **Set the measured thickness before extracting landmarks.** If the value changes after extraction, calibration refuses to run until you re-extract (or restore the value).
+- **Mounting convention**: mount the mirror print flipped about its **vertical axis**, edges aligned with the front sheet. Each back corner then sits directly behind its front counterpart, which is the geometry the constraints assume.
+- **Turn the board so the front-viewing and back-viewing cameras trade places over the session.** Camera poses are initialized by stereo pairs that see the same face at the same instant. If one fixed group of cameras only ever sees the front and another only ever sees the back, the two groups never link: the calibration poses the larger group and leaves the rest unposed. Turning the board through the volume bridges them.
+- **A thick board needs at least four cameras, where a zero-thickness board needs two.** In a good share of frames, at least two cameras must see the front face while at least two others see the back. A face seen by a single camera cannot be triangulated, and the thickness constraints only act in frames where both faces have triangulated points. Those frames are what rigidly link the front-viewing and back-viewing cameras. Calibration stops with an error if no such frame exists. Since no camera can see both faces at once, that means two per face. A zero-thickness board escapes this: its faces share the same 3D points, so one camera on each side sees the same points and triangulates them directly.
+- **Origin note**: setting the world origin from the board anchors to the front face. The origin plane sits recessed into the board by the thickness when viewed from the mirror side.
+
+Two-sided chessboards are not supported. The chessboard tracker has no mirror detection path. Use a ChArUco board.
+
+---
+
+## ArUco Markers
+
+ArUco markers are useful for large capture volumes where a ChArUco board's small squares blur together at distance.
+Large-format prints or multiple markers laid out in the scene stay detectable across wide spaces.
+
+ArUco markers cannot drive intrinsic calibration.
+Intrinsic calibration requires many coplanar points observed from varied angles and distances.
+A single marker gives only four corners per view.
+Calibrate intrinsics with a ChArUco board or chessboard first.
+
+The marker set is configured in a TOML file.
+See [The ArUco Calibration Set](aruco_calibration_set.md) for the full guide.
+
+---
+
+## Chessboard
+
+A standard checkerboard pattern. Simpler to print than a ChArUco board, but the whole board must be visible: OpenCV's chessboard detector is all-or-nothing, so a corner cut off by the frame edge or covered by a hand loses the entire view.
+
+**Row and Column Count**: Same convention as ChArUco boards. Values are not interchangeable.
+
+The GUI offers chessboard for intrinsic calibration only.
+The pipeline supports extrinsic use through the [scripting API](scripting.md#chessboard-extrinsics).
+
+!!! warning "Board shape matters for extrinsic use"
+    Pick a chessboard with one odd and one even inner-corner count.
+    A board of N by M squares has N-1 by M-1 inner corners.
+    A board with both counts even, or both odd, looks identical after a half turn.
+    Its corner ids can then reverse between cameras whose views differ by that much, which corrupts triangulation.
+    Intrinsic calibration is unaffected.
+    See [Chessboard extrinsics](scripting.md#chessboard-extrinsics) for details.
+
+---
+
+## Physical Size and World Scale
+
+Intrinsic calibration does not use physical size.
+You can measure your target after intrinsic calibration, or use different-sized boards for the two stages.
+
+!!! info "Physical size defines world scale"
+    The dimension you measure and enter for extrinsic calibration becomes the scale gauge for all 3D output. If the measurement is wrong, all coordinates are wrong by the same factor.
+
+---
+
+## Same-as-Intrinsic Option
+
+With **Same as intrinsic target** checked, both ChArUco stages use the intrinsic board settings.
+Unchecking it copies those settings as a starting point for an independent extrinsic board configuration.
+Leave it disabled if you need different boards for intrinsic and extrinsic calibration.
+
+---
+
+## Printing and Preparation
+
+Mount on rigid, flat backing (cardboard, foam board, or glass).
+Use a matte finish to reduce glare.
+Measure carefully before entering values in the GUI.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/intrinsic_calibration.md -->
+
+# Cameras: Intrinsic Calibration
+
+Intrinsic calibration determines the internal optical properties of each camera: the focal length (in pixels), the optical center (where the camera's optical axis intersects the sensor), and the lens distortion coefficients that correct barrel and pincushion distortion. These parameters are unique to each camera and remain constant as long as the camera's focal length and lens haven't changed.
+
+
+### Calibration Targets
+
+Caliscope supports both **ChArUco** and **chessboard** patterns for intrinsic calibration. ChArUco boards tolerate partial occlusion and provide unique corner identification, so they tend to produce better results. See [Calibration Targets](calibration_targets.md) for details on creating your calibration board.
+
+Physical board size does not affect intrinsic results.
+See [Calibration Targets](calibration_targets.md#physical-size-and-world-scale) for why.
+
+## Processing Steps
+
+1. Place calibration videos in `calibration/intrinsic/` with filenames in the format `cam_N.mp4` (e.g., `cam_0.mp4`, `cam_1.mp4`) as described in [Project Setup](project_setup.md#stage-1-intrinsic-calibration)
+2. The Intrinsics tab will enable automatically when videos are detected
+3. On the specific camera sub-tab, confirm that the video loaded correctly
+4. Confirm by scrolling through the video that the calibration board corners are being recognized (red dots placed on them)
+5. Set **Process every** to choose the frame sampling interval (5 by default, meaning every fifth frame).
+6. Click **Calibrate** to scan the video once in order and collect the sampled frames where the detector finds corners.
+7. Caliscope selects up to 30 frames from those with at least six detected corners and uses them to calibrate the camera.
+   It first picks frames with distinct board tilt directions, then fills the remaining slots based on image coverage and pose diversity.
+
+In the results, **Image coverage** shows how much of the image the selected corners cover, and **Board orientations** counts distinct tilt directions found during selection.
+Caliscope reports insufficient tilt diversity and can still run calibration.
+
+## Reusability
+
+!!! tip "Reuse across projects"
+    Intrinsic calibration only needs to be done once per camera. Copy `camera_array.toml` to a new project as long as focal length, lens, and focus setting haven't changed.
+
+### Camera Model Considerations
+
+Caliscope supports two distortion models:
+
+- **Standard (Brown-Conrady)**: Pinhole model with 5 distortion coefficients (`k1, k2, p1, p2, k3`) for radial and tangential distortion.
+  Works well for most cameras, including typical webcams and professional cameras with moderate field-of-view lenses.
+- **Fisheye (equidistant)**: 4-coefficient model (`k1, k2, k3, k4`) for extreme wide-angle lenses like GoPros and action cameras.
+  Enable this by setting the `fisheye` flag in `camera_array.toml` for the relevant camera.
+
+For standard cameras, Caliscope sets `k3` to zero in the GUI and by default in Python.
+`k3` mostly adjusts distortion near the outer corners of the image.
+A calibration board rarely reaches those corners, so fitting `k3` often makes the distortion estimate less reliable near the edges.
+Two radial distortion values (`k1` and `k2`) are enough for most mocap cameras, and they are the same two that extrinsic calibration can refine later.
+
+To fit `k3` on a standard camera in Python, pass `fix_k3=False` to `calibrate_intrinsics()` (see [Scripting API](scripting.md#step-3-intrinsic-calibration)).
+If a camera has a nonzero `k3`, extrinsic calibration keeps its intrinsics fixed and only solves its position and orientation (see [Extrinsic Calibration Reference](extrinsic_calibration_reference.md#intrinsic-refinement)).
+
+If your calibration results show poor reprojection accuracy with a wide-angle lens, try enabling the fisheye model for that camera.
+
+## Recording Tips
+
+- Move the camera, the board, or both. You do not need the same board or camera position as extrinsic calibration.
+- Tilt the board at various angles (foreshortening gives the solver more lens geometry information).
+- Cover the entire field of view and vary the distance from the camera.
+- Move slowly. Use manual focus and good lighting to avoid motion blur and noise.
+- Print the board on flat, rigid material. Warping introduces systematic error.
+
+## Programmatic Workflow
+
+Intrinsic calibration can be run from a Python script without the GUI. See the [Scripting API](scripting.md#step-3-intrinsic-calibration) page for a step-by-step walkthrough.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/extrinsic_calibration.md -->
+
+# Extrinsic Calibration
+
+Extrinsic calibration determines the position and orientation of every camera in a common 3D coordinate frame.
+It requires synchronized video of a calibration target visible to multiple cameras.
+
+## Calibration Targets
+
+The GUI offers ChArUco boards and ArUco markers as extrinsic targets.
+Chessboard targets also work through the [scripting API](scripting.md).
+See [Calibration Targets](calibration_targets.md) for how to create and print them, and [The ArUco Calibration Set](aruco_calibration_set.md) for marker configuration.
+
+## Workflow
+
+### 1. Record and place files
+
+Save synchronized videos to `calibration/extrinsic/` following the naming convention in [Project Setup](project_setup.md#stage-2-extrinsic-calibration).
+Include a [`timestamps.csv`](project_setup.md#timestampscsv-format) if your cameras are not hardware-synchronized.
+
+### 2. Extract
+
+In the GUI, select the target type (ChArUco or ArUco) and run extraction.
+Caliscope detects the target in every frame of every camera and saves the 2D corner locations to `image_points.csv`.
+
+### 3. Calibrate
+
+Click Calibrate. Caliscope estimates initial camera positions from pairwise PnP, then runs bundle adjustment to refine all cameras and 3D points jointly.
+
+The target does not need to be visible in all cameras at once.
+Caliscope chains pairwise relationships transitively: if cameras A–B and B–C each share a view of the target, A–C is inferred.
+This supports surround-view setups where no single target position is visible to every camera.
+Caliscope poses the largest connected group and leaves disconnected cameras unposed.
+
+The result is saved to `outputs/extrinsic/capture_volume/`, including `camera_array.toml`, `image_points.csv`, and `world_points.csv`.
+An aniposelib-compatible export (`camera_array_aniposelib.toml`) is written to the workspace root for tools like [Pose2Sim](https://github.com/perfanalytics/pose2sim).
+
+The GUI's **Refine intrinsics during calibration** checkbox is off by default when all cameras have calibrated intrinsics.
+See [Extrinsic Calibration Reference](extrinsic_calibration_reference.md) for details on refinement and the depth-ratio check.
+
+### 4. Filter and re-optimize
+
+The pipeline automatically removes the worst 2.5% of observations per camera and re-optimizes.
+After this pass, a filter control lets you apply additional filtering and re-run bundle adjustment.
+Per-camera filtering prevents cameras with fewer observations from being disproportionately stripped.
+
+### 5. Set the origin
+
+Select a static ArUco marker.
+For a moving target, pick the frame where it sits at the desired origin.
+Caliscope applies a rigid transformation (rotation and translation) to align the world origin and axes with the target's coordinate frame.
+For ArUco, the marker center becomes the origin and its face defines the axes.
+For ChArUco, Caliscope uses the board frame with its front face at `Z=0`.
+Use a level target face if you want its normal to be vertical.
+For calibration without a physical target, see [how to set the world frame](pose_based_calibration.md#set-the-world-frame).
+
+[Scale accuracy metrics](extrinsic_calibration_reference.md#quality-metrics) are available after calibration when reconstructed target distances can be compared with known distances.
+
+### 6. Rotate axes
+
+90-degree rotation buttons align the coordinate axes with your lab conventions (Y-up vs Z-up, room orientation).
+
+## Recording Tips
+
+- Record enough synchronized views of the same target points to connect every intended camera through overlapping pairs.
+- Move the target toward and away from the cameras, not just across their views.
+  Depth variation is what makes focal length observable.
+- Use targets large enough to detect across your capture volume.
+- Move slowly, use manual focus, and light the scene well.
+- Place the target at the desired world origin in at least one frame.
+
+## Scripting
+
+Extrinsic calibration can be run from Python without the GUI.
+See the [Scripting API](scripting.md#step-4-extract-time-aligned-points-for-extrinsic-calibration) for a walkthrough.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/pose_based_calibration.md -->
+
+# Pose-Based Calibration
+
+Pose-based calibration is a scripting alternative to [board-based calibration](calibration_targets.md).
+The standard workflow uses a board or marker with identifiable corners and known dimensions.
+Here, a pose tracker identifies matching body keypoints across synchronized camera views to estimate each camera's relative position and orientation.
+Watch the [video walkthrough](https://youtu.be/JM1aT9WjkJw) for a visual overview of the pipeline.
+
+Without a calibration board of known size, the result needs a separate scale measurement and coordinate frame.
+The example below uses the subject's measured height to set the rig's global scale after bundle adjustment.
+If you have a measured distance between two cameras instead of the subject's height, you can pass `CameraDistance` to `volume.scaled(...)`.
+The example estimates vertical with [GeoCalib](https://github.com/cvg/GeoCalib), sets `Z=0` at the lowest reconstructed point, and centers the XY origin on the posed camera centers.
+
+!!! note "Validation"
+    In a nine-camera BioCV benchmark from one straight-line walk, pose-based calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
+    See [Validation](validation.md) for the full benchmark setup and results.
+
+## Try the runnable demo
+
+To run this workflow end to end on public data without preparing your own videos, install the tracking extra and run:
+
+```bash
+caliscope demo
+```
+
+Or run it directly with `uvx` without a local checkout:
+
+```bash
+uvx --from "caliscope[tracking]" caliscope demo
+```
+
+The command downloads Pose2Sim's four-camera `Demo_SinglePerson` recording, its Qualisys reference calibration, and the required ONNX models on first run.
+It then runs the pose-based calibration pipeline, prints the accuracy report, and opens a synced 3D and video viewer in your browser (Three.js loads from a CDN).
+The demo uses an assumed subject stature of 1.70 m to set metric scale before grounding and centering.
+Pass `--stature` with a height in meters to override it, for example `caliscope demo --stature 1.78`.
+Pass `--no-serve` to export the playback bundle and exit without starting the local server.
+
+## Install
+
+The workflow runs from Python and requires pose tracking:
+
+```bash
+uv pip install "caliscope[tracking]"
+```
+
+## Prepare the recording
+
+You need calibrated intrinsics for every camera.
+Follow the [intrinsic-calibration scripting workflow](scripting.md#step-3-intrinsic-calibration) to create the camera-array TOML.
+
+Record one calibration subject walking through the shared capture space.
+The starting pair needs at least eight shared point correspondences across synchronized frames.
+Each additional camera needs at least 50 observations of points reconstructed by the starting pair and a successful pose fit.
+Other people can be visible, but the intended subject's bounding boxes must cover the most image area in each camera, counting each pixel once.
+
+The example detects people, links their boxes into camera-local tracks, and estimates keypoints in one pass over each video.
+It then drops boxes near the image edge, keeps the track whose boxes cover the most image area in each camera, and selects that person's existing keypoints in memory with `filter_to_boxes()`.
+Track IDs are local to each camera.
+Calibration relies on the recording protocol to select the same person across views, because matching people across cameras needs the camera poses this workflow produces.
+Once the cameras are calibrated, [cross-camera track association](track_association.md) links every person's tracks across the rig.
+
+`exclude_edge_boxes(margin_px=24)` drops any detection whose bounding box comes within `margin_px` original image pixels of any frame border.
+When a person walks into or out of view and gets clipped by the image edge, pose estimators can place off-frame joints along the border, where lens distortion is also largest.
+Dropping border-clipped boxes keeps those biased keypoints out of calibration.
+The default `24` pixels works well for standard 1080p framing.
+Lower `margin_px` (or pass `0`) if a camera frames the subject tightly near the top or bottom edge, or during post-calibration reconstruction when you want to keep tracking close to the border.
+The generic `extract_image_points_multicam` entry point remains available; with a detector-backed ONNX tracker, it chooses the largest box independently in each frame.
+
+Each video needs the same camera ID it had during intrinsic calibration.
+Choose the alignment policy by building a `SynchronizedTimestamps` object and passing it to `track_objects_and_keypoints` (or `track_objects`).
+`SynchronizedTimestamps.from_anchor_frames` takes one frame per camera known to show the same instant, and assumes each camera has a constant frame interval.
+`SynchronizedTimestamps.from_csv_path` uses per-frame timestamps, and `SynchronizedTimestamps.from_video_paths` assumes the videos start and stop together.
+The tracking workflow does not infer timing offsets from body motion.
+The generic [multicamera extraction workflow](scripting.md#step-4-extract-time-aligned-points-for-extrinsic-calibration) still supports timestamp-based synchronization.
+
+Record the calibration subject's height in meters (or measure the distance between two cameras in meters) to set metric scale.
+
+For sideways videos, pass `rotation_counts` to `track_objects_and_keypoints` (or `track_objects`), for example `rotation_counts={2: 1}` to turn camera 2 by one quarter turn for tracking.
+Saved boxes record the rotation for the keypoint pass; both boxes and keypoints return in the original image coordinates.
+
+## Run the calibration
+
+Edit the paths, camera IDs, and subject height in this script.
+The camera-array TOML must contain the intrinsic matrices and distortion coefficients from your intrinsic calibration.
+
+```python
+from importlib.resources import files
+from pathlib import Path
+
+from caliscope import MODELS_DIR
+from caliscope.api import (
+    CameraArray,
+    calibrate_extrinsics,
+    estimate_vertical,
+    track_objects_and_keypoints,
+)
+from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+from caliscope.reporting import print_extrinsic_report
+from caliscope.trackers.model_card import ModelCard
+from caliscope.trackers.model_download import download_and_extract_model
+from caliscope.trackers.onnx_tracker import OnnxTracker
+
+# Change these paths, camera IDs, and stature to match your recording.
+CAMERA_ARRAY_TOML = Path("intrinsics/camera_array.toml")
+VIDEOS = {
+    0: Path("pose_based_calibration/cam_0.mp4"),
+    1: Path("pose_based_calibration/cam_1.mp4"),
+    2: Path("pose_based_calibration/cam_2.mp4"),
+}
+SUBJECT_HEIGHT_M = 1.70
+OUTPUT_DIR = Path("pose_based_capture_volume")
+
+# Load the packaged RTMPose-l Halpe26 card without starting the GUI.
+card_path = Path(str(files("caliscope.trackers.model_cards"))) / "rtmpose_l_halpe26.toml"
+card = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
+if not card.onnx_exists:
+    download_and_extract_model(card, MODELS_DIR)
+if not card.detector.onnx_exists:
+    download_and_extract_model(card.detector, MODELS_DIR)
+tracker = OnnxTracker(card)
+
+# Detect, track, and estimate keypoints in one pass over the videos.
+# Drop border-clipped boxes (24 px default), keep the primary person, and select their keypoints in memory.
+cameras = CameraArray.from_toml(CAMERA_ARRAY_TOML)
+timestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+box_tracks, all_points = track_objects_and_keypoints(
+    VIDEOS,
+    tracker.detector,
+    tracker,
+    timestamps=timestamps,
+    frame_step=1,
+    min_confidence=card.confidence_threshold,
+)
+subject_boxes = box_tracks.exclude_edge_boxes().primary_tracks()
+image_points = all_points.filter_to_boxes(subject_boxes)
+
+# Solve poses from unconstrained body keypoints.
+# Keep the measured intrinsics fixed.
+run = calibrate_extrinsics(
+    image_points,
+    cameras,
+    constraints=None,
+    refine_intrinsics=False,
+)
+volume = run.capture_volume
+
+# Anchor scale to subject height, orient +Z from GeoCalib vertical, and set the floor.
+vertical = estimate_vertical(VIDEOS, cameras)
+volume = volume.scaled(card.stature_cue(meters=SUBJECT_HEIGHT_M))
+volume = volume.oriented(up=vertical.up_per_cam)
+volume = volume.grounded()
+volume = volume.centered()
+
+print_extrinsic_report(volume)
+volume.save(OUTPUT_DIR)
+volume.camera_array.to_aniposelib_toml(OUTPUT_DIR.parent / "camera_array_aniposelib.toml")
+```
+
+The first run downloads the RTMPose and detector weights if they are absent from `MODELS_DIR`.
+The GeoCalib model also downloads to `MODELS_DIR` the first time `estimate_vertical` runs.
+
+`BoxTracks` supports `to_csv` and `from_csv`, so you can save detections and change the selected track or edge margin without repeating detection.
+Keypoints already saved as `ImagePoints` can also be reloaded.
+Selecting previously unprocessed boxes requires keypoint inference for those boxes.
+The returned image points use `object_id=0` for the selected person and retain camera-local `track_id` and keypoint confidence as additional columns.
+Missing observations remain absent; no boxes or keypoints are interpolated by these stages.
+
+### Set metric scale from stature
+
+Use the same model card you tracked with and pass the measured height in meters of the reconstructed subject to `card.stature_cue()`.
+The packaged RTMPose Halpe26 cards for variants t, s, m, l, and x all include a stature chain.
+A custom card needs a [`[stature]` section](onnx_trackers.md#stature-section) with `left_path` and `right_path` (at least two keypoint names each), `shoulders` (exactly two names), and `head` (one name).
+Each name must resolve to a keypoint ID in the card.
+See [the scripting stature example](scripting.md#set-metric-scale) for using the cue or a measured camera baseline.
+
+For each complete frame of the subject (`object_id=0` in this example), Caliscope sums the heel-to-ankle, ankle-to-knee, knee-to-hip, and hip-to-shoulder distances on each side.
+It averages the two sides and adds the distance from the shoulder midpoint to the head keypoint.
+Caliscope takes the median of those finite complete-frame lengths without filtering by posture or applying an anatomical correction.
+Systematic keypoint errors can bias that estimate.
+An absent subject, duplicate chain keypoints within a frame, or no complete frame raises `ValueError`.
+
+`volume.scaled()` returns a uniformly rescaled volume, using measured stature divided by the median chain length when stature is the only cue.
+
+### Set the world frame
+
+`oriented(up=...)` rotates the consensus camera up direction to `+Z` and sets `+Y` to the horizontal projection of the lowest-ID posed camera's forward direction.
+`grounded()` translates the lowest tracked point to `Z=0` by default and places the XY origin below that camera.
+`centered()` moves the XY origin below the centroid of the posed cameras and leaves Z unchanged.
+
+By default, grounding treats the lowest reconstructed point as floor level.
+It does not detect the physical floor.
+Use `lowest_point_height_m` when a reliably tracked low point, such as a foot keypoint, has a known height above the floor.
+Use `mode="pooled_1st_percentile"` only when a few reconstructed points lie below the true floor.
+See [the grounding options](scripting.md#aligning-to-the-floor-without-a-board) for examples.
+
+## Inspect the calibration
+
+```python
+# Optional: view the calibrated cameras and tracked person in 3D.
+# Requires: uv pip install "caliscope[gui]" (includes tracking).
+from caliscope.gui import view_capture_volume
+
+view_capture_volume(volume, wireframe=tracker.wireframe, fps=30)
+```
+
+Run the viewer from a standalone Python script.
+It opens an interactive window and pauses the script until you close it.
+
+The saved directory contains the camera array and the 2D and 3D points used for the result.
+You can reopen it later without loading a tracker or model card.
+
+```python
+from caliscope.api import CaptureVolume
+from caliscope.gui import view_capture_volume
+
+volume = CaptureVolume.load("pose_based_capture_volume")
+view_capture_volume(volume, fps=30)
+```
+
+The viewer can display the points without a wireframe.
+Pass the `wireframe` from a loaded model card when you want the Halpe26 skeleton overlay.
+Its `fps` value sets the playback cadence for the available samples.
+It does not reproduce the recording timestamps.
+
+## What to check
+
+Inspect the report, camera layout, and motion before using the calibration for measurement.
+Verify that every intended camera was posed.
+A low reprojection error and a plausible 3D view do not establish measurement accuracy.
+Look for views that overlap through the motion, a vertical direction that agrees with the scene, and a scale that agrees with an independent measurement.
+
+## Calibration and motion capture
+
+The person detector and pose estimator supply image observations for calibration and reconstruction.
+Calibration uses those correspondences to estimate camera poses.
+Reconstruction uses known camera poses to triangulate tracked keypoints.
+Both depend on selecting the same person across views.
+With several people in view, [cross-camera track association](track_association.md) makes that selection once the cameras are calibrated.
+
+Caliscope's reconstruction supports calibration inspection and landmark export.
+For downstream motion capture, export the camera calibration to tools such as Pose2Sim or anipose.
+See [the reconstruction scope](reconstruction.md) and [aniposelib export](scripting.md#aniposelib-export).
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/extrinsic_calibration_reference.md -->
+
+# Extrinsic Calibration Reference
+
+This page covers the mechanics behind extrinsic calibration: intrinsic refinement, the depth-ratio check, skipping intrinsic calibration, and quality metrics.
+For the step-by-step workflow, see [Extrinsic Calibration](extrinsic_calibration.md).
+
+## Intrinsic Refinement
+
+Bundle adjustment can refine each camera's focal length (one shared multiplier for `fx` and `fy`) and leading distortion (`k1`, `k2`) at the same time it solves where the cameras sit and point.
+The principal point, tangential distortion (`p1`, `p2`), and `k3` stay fixed.
+Refinement works when the calibration target moves toward and away from the cameras enough that its change in size helps pin down focal length.
+
+The default depends on how you run calibration:
+
+- **GUI (Extrinsics tab)**: Off by default when every camera already has intrinsics, so Caliscope trusts your prior intrinsic calibration unless you check **Refine intrinsics during calibration**.
+  When any camera is missing intrinsics, the GUI checks the box and disables it because bundle adjustment has to estimate those missing intrinsics from scratch.
+- **Python `calibrate_extrinsics()`**: `refine_intrinsics=True` by default, because this one-call pipeline handles both pre-calibrated and uncalibrated cameras and guards refinement with the [depth-ratio check](#depth-ratio-check).
+- **Python `CaptureVolume.optimize()`**: `refine_intrinsics=False` by default, because it is the low-level optimizer without the depth-ratio guard, so it leaves your intrinsics alone unless you opt in.
+
+Even when refinement is on, Caliscope holds intrinsics fixed for some cameras while still solving their position and orientation:
+
+- **Fisheye cameras**: The equidistant model always stays locked.
+- **Standard cameras with nonzero `k3`** (for example, fitted with `fix_k3=False` or imported from another tool): `k1`, `k2`, and `k3` were fitted together, so adjusting only `k1` and `k2` can throw off the fit.
+  Recalibrate the camera in Intrinsics if you want it refined.
+  Do not set `k3` to `0` by hand in `camera_array.toml`.
+- **Standard cameras outside refinement bounds** (`|k1| > 1.0` or `|k2| > 2.0`).
+
+When refinement runs, the Extrinsics quality summary lists any standard cameras kept fixed for nonzero `k3` or out-of-bounds distortion.
+In the Cameras table, hover over `locked` in the Source column to see why a camera was not refined.
+
+## Depth-Ratio Check
+
+A target at 3 meters with a 50mm lens produces the same image as a target at 6 meters with a 100mm lens.
+If the target stays at roughly the same distance throughout the capture, the solver cannot separate focal length from target distance.
+Moving the target toward and away from the cameras breaks this ambiguity.
+
+After the initial extrinsics-only pass, Caliscope computes a near-far depth ratio for every posed camera using finite positive `Z` values in camera coordinates.
+Moving points set the baseline near-far range from their 5th and 95th percentiles, and static markers observed by that camera expand that range with their minimum and maximum depths (or define the full range in static-only scenes).
+Only cameras whose intrinsics Caliscope can adjust count toward the depth check.
+A locked camera (fisheye, nonzero `k3`, or distortion out of range) cannot block refinement for the others.
+Every counted camera needs a ratio of at least 2.0, and a counted camera with too few points to compute a ratio blocks refinement for the whole rig.
+If all cameras are locked, the depth check does not run and all intrinsics stay fixed.
+
+This check controls the robust and final optimization passes in `calibrate_extrinsics()`, even when the checkbox is checked.
+Because the check applies to the whole rig, when it skips requested refinement the Extrinsics quality summary displays a warning banner listing the counted cameras below the threshold (or with an undefined ratio), the Cameras table keeps provided intrinsics as `locked` and synthesized intrinsics as `estimated`, the log records the depth ratio of each counted camera, and `CalibrationRun.intrinsic_refinement_skipped` is `True`.
+The GUI's later filter-and-reoptimize action passes the checkbox setting directly to `CaptureVolume.optimize()` without rerunning the depth-ratio check.
+
+## Skipping Intrinsic Calibration
+
+!!! warning "Experimental"
+    This path is supported by the pipeline and passes synthetic tests, but has not been validated on real-world data to the same degree as the standard intrinsic-then-extrinsic workflow.
+    The recommended path is to calibrate intrinsics first.
+
+For each pinhole camera missing its camera matrix or distortion coefficients, Caliscope initializes intrinsics with a focal length of half the image width in pixels, a centered principal point, and zero distortion.
+The principal point, tangential distortion, and k3 stay at their assumed values during refinement.
+
+PnP initialization with guessed intrinsics requires known target geometry.
+Caliscope attempts to refine those guesses only if the [depth-ratio check](#depth-ratio-check) passes.
+A mixed rig can include fisheye cameras with prior [intrinsic calibration](intrinsic_calibration.md).
+If the check skips refinement, the guesses can remain in the result.
+The Extrinsics quality summary displays a warning banner when this happens, and scripting callers can inspect `CalibrationRun.intrinsic_refinement_skipped` or the calibration log.
+
+For the file layout, see [Project Setup](project_setup.md#extrinsic-only-projects).
+
+## Quality Metrics
+
+After calibration, Caliscope compares reconstructed distances with nominal distances wherever the target geometry is known.
+Setting the origin preserves these distances and their errors.
+
+**Pooled RMSE (mm)** is the root-mean-square difference between reconstructed and nominal distances, pooled across all contributing corner pairs.
+
+**Bias** is the mean signed difference between reconstructed and nominal distances within each target.
+A positive bias means the reconstructed distances are longer on average, and a negative bias means they are shorter.
+Use an independent measurement to check absolute scale, since calibration uses the same nominal geometry as the report.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/aruco_calibration_set.md -->
+
+# The ArUco Calibration Set
+
+Extrinsic calibration with ArUco markers is configured through a TOML file: `calibration/targets/aruco_marker_set.toml`.
+The file lists which markers exist, how large they are, which are fixed in the scene, and what distances you measured between them.
+
+If you are deciding whether to use ArUco markers rather than a ChArUco board, start with [Calibration Targets](calibration_targets.md).
+
+## The TOML File
+
+```toml
+dictionary = 1
+
+[[markers]]
+id = 0
+size_m = 0.05
+
+[[markers]]
+id = 1
+size_m = 0.05
+
+[[markers]]
+id = 5
+size_m = 0.05
+static = true
+
+[[markers]]
+id = 6
+size_m = 0.05
+static = true
+
+[[links]]
+marker_a = 0
+corner_a = 1
+marker_b = 1
+corner_b = 3
+distance_m = 0.204
+
+[[links]]
+marker_a = 5
+marker_b = 6
+distance_m = 0.500
+```
+
+**`dictionary`**: the OpenCV ArUco dictionary as an integer (see [Dictionary IDs](#dictionary-ids)).
+Pick the smallest dictionary that holds all your marker IDs.
+
+**`[[markers]]`**: one entry per marker.
+
+- `id`: marker index within the dictionary
+- `size_m`: physical edge length in meters. Measure with calipers, not from the PDF. This value also sets world scale.
+- `static` (optional, default false): `true` for markers fixed in the scene
+
+**`[[links]]`** (optional): measured distances between markers. See [Distance Links](#distance-links).
+
+**`[[mirror_pairs]]`** (optional): markers printed on opposite faces of one board. See [Mirror Pairs](#mirror-pairs).
+
+## Static and Mobile Markers
+
+Markers are **mobile** by default (carried through the volume) or **static** (`static = true`, fixed in the scene).
+
+Static markers anchor the reconstruction: Caliscope treats their corners as shared 3D points across all frames.
+If you skip intrinsic calibration or refine intrinsics, sweep a mobile marker toward and away from the cameras to provide the depth variation the solver needs (see [the depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check)).
+The check excludes static points, so a static-only set cannot pass it.
+
+Two rules:
+
+1. Links and mirror pairs must join same-class markers (static-static or mobile-mobile).
+   Caliscope rejects a mixed link at load time.
+2. Caliscope drops a static marker before optimization and logs a warning if its intra-marker rigidity RMSE exceeds 25% of its longest modeled corner-to-corner distance.
+
+## Editing in the GUI
+
+The TOML file is the editing interface. The GUI shows a read-only summary.
+
+Select **ArUco** as the extrinsic target on the Project tab. Three buttons:
+
+- **Edit TOML**: opens the file in your text editor
+- **Reload**: re-reads after you edit
+- **Save All PNGs**: writes printable markers with corner labels to `marker_images/`
+
+## Distance Links
+
+Each `[[links]]` entry is one distance you measured between two markers.
+More links pin the geometry more firmly, but even one adds scale information.
+
+**Corner links** name a specific corner on each marker:
+
+```toml
+[[links]]
+marker_a = 0
+corner_a = 1
+marker_b = 1
+corner_b = 3
+distance_m = 0.204
+```
+
+**Center links** omit the corner keys and measure center-to-center:
+
+```toml
+[[links]]
+marker_a = 5
+marker_b = 6
+distance_m = 0.500
+```
+
+A center link between two fixed markers adds an independently measured distance and can reveal disagreement with the geometry specified for each marker.
+Distance links act on reconstructed points during bundle adjustment and cannot initialize a disconnected camera group.
+
+### Corner Numbering
+
+```
+  0 ──── 1
+  │      │
+  │      │
+  3 ──── 2
+```
+
+Hold the marker upright as it appears in the GUI preview. The saved PNGs label each corner.
+
+### Measurement Uncertainty: `sigma_m`
+
+Links carry an optional `sigma_m` (meters). Defaults: 2 mm for corner links, 5 mm for center links. Omitting it is usually right.
+
+Override when your measurement is meaningfully better or worse:
+
+| Method | `sigma_m` |
+|--------|-----------|
+| Machined/3D-printed fixture | `0.0005` |
+| Long tape with sag | `0.01` |
+
+`sigma_m` should reflect your actual measurement accuracy. A value tighter than your real precision will pull the geometry toward a wrong distance.
+
+## Mirror Pairs
+
+A mirror pair declares two same-size markers printed on opposite faces of one rigid board.
+
+```toml
+[[mirror_pairs]]
+marker_a = 0
+marker_b = 1
+anchor_corner_a = 0
+anchor_corner_b = 2
+thickness_m = 0.0
+```
+
+- `anchor_corner_a`, `anchor_corner_b`: one pair of physically coincident corners. Hold the board to a light and read which corner of marker B sits behind a corner of marker A.
+- Both markers must have the same `size_m` and be both-static or both-mobile.
+
+- At `thickness_m = 0.0` (paper, laminate), Caliscope remaps marker B's corners to marker A's before estimating initial camera poses.
+  The four shared 3D points let cameras on opposite sides of the board link even when they never see the same face.
+- With nonzero thickness (foamboard, plywood), all eight corners stay separate, connected by distance constraints at the measured thickness.
+  The constraints act on reconstructed corners during bundle adjustment and cannot initialize a disconnected camera group.
+
+## Dictionary IDs
+
+| ID | Dictionary |
+|----|------------|
+| 0  | DICT_4X4_50 |
+| 1  | DICT_4X4_100 |
+| 2  | DICT_4X4_250 |
+| 3  | DICT_4X4_1000 |
+| 4  | DICT_5X5_50 |
+| 5  | DICT_5X5_100 |
+| 6  | DICT_5X5_250 |
+| 7  | DICT_5X5_1000 |
+| 8  | DICT_6X6_50 |
+| 9  | DICT_6X6_100 |
+| 10 | DICT_6X6_250 |
+| 11 | DICT_6X6_1000 |
+| 12 | DICT_7X7_50 |
+| 13 | DICT_7X7_100 |
+| 14 | DICT_7X7_250 |
+| 15 | DICT_7X7_1000 |
+| 16 | DICT_ARUCO_ORIGINAL |
+
+The name encodes the grid and count: `DICT_4X4_100` is a 4x4-bit pattern with 100 distinct markers.
+
+## Workflow
+
+1. Create or edit `aruco_marker_set.toml`
+2. Save All PNGs from the GUI
+3. Print and mount on rigid backing
+4. Measure distances between markers, record as `[[links]]`
+5. Place static markers in the scene.
+   Record synchronized views of the same marker corners in overlapping camera pairs until every camera is connected.
+6. Run extraction, then calibrate.
+   Links enter bundle adjustment automatically.
+
+## Scripting API
+
+```python
+from caliscope.api import ArucoMarkerSet, ConstraintSet, calibrate_extrinsics
+
+marker_set = ArucoMarkerSet.from_toml(toml_path)
+constraints = ConstraintSet.from_marker_set(marker_set)
+
+result = calibrate_extrinsics(image_points, cameras, constraints)
+result.capture_volume.save("capture_volume")
+```
+
+See the [Scripting API](scripting.md) page for the full walkthrough.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/validation.md -->
+
+# Validation
+
+Caliscope v0.12.0 was compared against the Qualisys-aligned reference calibration supplied with the [BioCV Motion Capture Dataset](https://doi.org/10.15125/BATH-01258) (Evans et al., 2024).
+This page summarizes how closely Caliscope's board and pose-based calibrations agree with BioCV's reference cameras.
+This includes the core camera pose extrinsic calibration, as well as board-free orientation, scaling, and floor-height steps.
+
+!!! note "Manuscript in preparation"
+    This page summarizes the primary cohort results.
+    A full validation manuscript with protocol details, per-activity breakdowns, and supplementary figures is in preparation.
+
+## Benchmark setup
+
+The comparison used 13 participants from the BioCV dataset recorded with nine synchronized cameras across 116 trials (walking, running, submaximal and maximal countermovement jumping, and hopping).
+Each participant's marker-free walk in a straight line through the capture volume supplied the pose-based calibration input, and their marker-wearing walk served as the held-out walking test.
+
+To isolate camera placement from lens calibration and pose-detector noise, all three rigs (BioCV's reference, Caliscope board, and Caliscope pose-based) used BioCV's fixed lens intrinsics.
+Participants were tracked using [YOLOX-M](https://github.com/Megvii-BaseDetection/YOLOX) for person detection and bounding boxes (Ge et al., 2021), [ByteTrack](https://github.com/ifzhang/ByteTrack) to join bounding boxes across frames (Zhang et al., 2022), and [RTMPose-m Halpe26](https://github.com/open-mmlab/mmpose) for 2D keypoint detection (Jiang et al., 2023).
+Every fourth frame of the original 200 Hz recording was sampled.
+
+Figure 1 shows how the two Caliscope workflows were built and placed into BioCV's coordinate frame:
+
+- **Board calibration** solved for camera poses and metric scale from BioCV's supplied 2D observations of a rigid 9 × 10 circle grid.
+  To place compared camera rigs in a common reference frame, triangulated board points from BioCV and Caliscope were aligned via a single rotation and translation.
+- **Pose-based calibration** solved for camera poses from one straight-line walk per participant.
+  Scale was set from BioCV's longest inter-camera distance, and a single rotation and translation aligned 12 joint trajectories from the BioCV and Caliscope pose-based camera rigs.
+
+
+![Comparing Caliscope board and pose-based calibration workflows with BioCV](images/validation_calibration_overview.svg)
+
+**Figure 1. How Caliscope's board and pose-based calibrations were built and aligned to BioCV.**
+In the board workflow (A), known spacing on BioCV's 9 × 10 circle grid fixes metric scale from supplied 2D board observations, and one rigid transform aligns the triangulated board points to BioCV.
+In the pose-based workflow (B), camera poses estimated from one marker-free walk are scaled by BioCV's longest inter-camera distance, and one rigid transform aligns 12 joint trajectories from that walk to BioCV.
+
+## Camera geometry and 3D reconstructed motion
+
+Camera poses tell you where each camera sits and where it points.
+What matters for motion analysis is where the body lands in 3D and what angles its joints make, so both are reported below.
+
+Because the pose-based calibration came from a person walking in a straight line down the lab walkway, we report 3D trajectory differences along three fixed room axes: **forward/backward** along that walkway (BioCV Y), **left/right** across it (BioCV X), and **vertical** from the floor (BioCV Z).
+Keeping those axes separate prevents errors along the walk direction from hiding in an overall average.
+
+Values in the table are `median [min, max]` of the 13 participant means.
+Camera differences were averaged across all nine cameras per participant.
+Trajectory offsets cover six bilateral joints (ankle, knee, hip, shoulder, elbow, and wrist), and 3D joint angles were calculated directly between adjacent limb segments (ankle, knee, hip, shoulder, and elbow) on all held-out frames where both calibrations produced a 3D point.
+
+| Difference from BioCV | Board | Pose-based (one walk) |
+|---|---:|---:|
+| **Camera geometry** | | |
+|  Camera centre (mm) | 0.76 [0.29, 1.89] | 29.1 [14.3, 51.5] |
+|  Camera orientation (°) | 0.007 [0.003, 0.017] | 0.25 [0.14, 0.44] |
+| **3D reconstructed motion (held-out trials, RMS)** | | |
+|  Joint trajectory, left/right (mm) | 0.2 [0.1, 0.5] | 1.5 [0.6, 2.6] |
+|  Joint trajectory, forward/backward (mm) | 0.7 [0.4, 1.1] | 14.3 [2.6, 20.8] |
+|  Joint trajectory, vertical (mm) | 0.2 [0.1, 0.4] | 2.1 [1.1, 3.2] |
+|  Joint angle (°) | 0.09 [0.05, 0.13] | 0.18 [0.09, 0.26] |
+
+Board calibration matched BioCV closely: median camera-centre difference was 0.76 mm (largest participant mean 1.89 mm), trajectory medians stayed within 0.7 mm on every axis, and joint angles agreed to 0.09° RMS.
+
+Pose-based calibration from one walk placed cameras a median of 29.1 mm from BioCV, with nearly all of the position error along the forward/backward (walkway) axis.
+Across trials and joints, every participant's mean stayed within 0.26° for joint angles and within 3.2 mm left/right and vertically.
+Individual activities and joints could be larger (for example, the median ankle angle difference during marker-free running was 0.89° RMS).
+
+On the held-out walk, the forward/backward offset depended on where the person was along the walkway (Figure 2).
+Across the 13 participants, the median offset dipped to −15.4 mm near the middle of the walkway and rose to +4.9 mm at the negative end and +10.9 mm at the positive end, while left/right and vertical offsets stayed near zero.
+Because nearby landmarks shifted together, body posture and joint angles changed far less than global position.
+A potential reason is that one straight walk keeps most 2D keypoints in a narrow corridor along a single axis; wider or multi-directional calibration movements may produce different results.
+
+![Walkway offset across 13 participants](images/validation_walkway_offset.png)
+
+**Figure 2. Board calibration stayed close to BioCV along the walkway, whereas single-walk pose-based calibration shifted positions along the walkway axis (Y) depending on location while keeping body configuration intact.**
+(A) Side view of one exemplar walking trial at three instants (#1 to #3), with the dotted line showing the pelvis path and boxes marking the leading foot.
+(B) Leading foot at each instant, centred on the BioCV foot.
+(C) Signed offset (Caliscope minus BioCV, averaged over 12 joints) across all 13 participants: thin lines are 0.7 m running medians for each participant, bold lines are cohort medians where at least six participants contribute, and circles mark instants #1 to #3 from the exemplar trial.
+
+Lower 2D reprojection error did not mean better 3D camera geometry.
+In every activity, pose-based calibration reprojected held-out keypoints 0.13 to 0.33 pixels more closely than BioCV despite its 29.1 mm camera-centre difference.
+Reprojection checks how well 3D points project back into the images; verifying 3D rig geometry requires an independent reference.
+
+## Orienting, scaling, and setting floor height without a board
+
+Without a calibration board, a pose-based capture volume has no built-in vertical axis, physical scale, or floor height.
+We tested Caliscope's three board-free steps separately on the marker-free walks triangulated directly with BioCV's cameras (`+Z` vertical, `z = 0` at the force plates).
+Values below are `mean ± SD` across the 13 participants (Figure 3).
+
+- **Vertical orientation ([GeoCalib](https://github.com/cvg/GeoCalib), Veicht et al., 2025):** Averaging vertical estimates across nine cameras cut mean error 4.5-fold, from 1.23 ± 0.82° per camera (117 camera estimates) to 0.27 ± 0.15° per rig (13 rigs).
+- **Scale from measured height:** Summing RTMPose-m (Halpe26) body segments on each complete walking frame and scaling the median to measured height gave a signed scale error of +1.13 ± 0.90% (absolute error 1.18 ± 0.83%).
+  Because the summed segments were slightly shorter than measured height, the scaled volume came out about 1% too large on average.
+- **Floor height from low keypoints:** Relative to BioCV's force plates (`z = 0`), the lower-1st-percentile keypoint height sat +23.6 ± 5.8 mm above the plates (placing the person too low unless padded upward).
+  The single-lowest-point default dipped −16.2 ± 9.9 mm below the plates (lifting the person above the floor when grounded to zero).
+
+In the current scripting API, these steps correspond to `estimate_vertical`, `CaptureVolume.scaled(Stature(...))`, and `grounded(mode=...)`.
+
+![Board-free orienting, scaling, and ground-plane estimation across 13 participants](images/validation_world_frame.png)
+
+**Figure 3. Averaging GeoCalib vertical estimates across nine cameras reduced mean vertical error to 0.27°, whereas height-based scaling (+1.13%) and lower-1st-percentile floor estimation (+23.6 mm) showed systematic offsets.**
+(A) Illustration of the board-free workflow on one exemplar walk.
+(B to D) Independent benchmarks of each step on BioCV-triangulated walks: (B) single-camera versus nine-camera vertical error, (C) height-based scale error, and (D) lower-1st-percentile floor height relative to the force plates.
+Boxes show interquartile range and median, whiskers span min to max, dots show individual estimates, and labels report `mean ± SD`.
+
+## Upstream models and licenses
+
+Caliscope itself is licensed under [BSD 2-Clause](https://opensource.org/license/bsd-2-clause/).
+Figures on this page are derived from the BioCV dataset (Evans et al., 2024) and fall outside the BSD-2-Clause code license.
+Optional models downloaded on first use (YOLOX, RTMPose, and GeoCalib) carry their own upstream licenses.
+Caliscope implements ByteTrack locally and lists its upstream license for attribution.
+
+| Tool / model | Role in benchmark | Upstream license |
+|---|---|---|
+| [YOLOX-M](https://github.com/Megvii-BaseDetection/YOLOX) (Megvii) | Person detection | [Apache-2.0](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE) |
+| [ByteTrack](https://github.com/ifzhang/ByteTrack) (algorithm) | Single-camera track association | [MIT](https://github.com/ifzhang/ByteTrack/blob/main/LICENSE) |
+| [RTMPose-m Halpe26](https://github.com/open-mmlab/mmpose) (OpenMMLab MMPose) | 2D pose estimation | [Apache-2.0](https://github.com/open-mmlab/mmpose/blob/main/LICENSE) |
+| [GeoCalib](https://github.com/cvg/GeoCalib) (ETH Zurich CVG) | Single-image vertical estimation | [Apache-2.0](https://github.com/cvg/GeoCalib/blob/main/LICENSE) |
+
+## References
+
+- Evans, M., Needham, L., Wade, L., Parsons, M., Colyer, S., McGuigan, P., Bilzon, J., & Cosker, D. (2024). Synchronised video, motion capture and force plate dataset for validating markerless human movement analysis. *Scientific Data*, 11(1), 1300. [https://doi.org/10.1038/s41597-024-04077-3](https://doi.org/10.1038/s41597-024-04077-3) (Dataset record: [https://doi.org/10.15125/BATH-01258](https://doi.org/10.15125/BATH-01258))
+- Ge, Z., Liu, S., Wang, F., Li, Z., & Sun, J. (2021). YOLOX: Exceeding YOLO Series in 2021. *arXiv:2107.08430*. [https://doi.org/10.48550/arXiv.2107.08430](https://doi.org/10.48550/arXiv.2107.08430)
+- Jiang, T., Lu, P., Zhang, L., Ma, N., Han, R., Lyu, C., Li, Y., & Chen, K. (2023). RTMPose: Real-Time Multi-Person Pose Estimation Based on MMPose. *arXiv:2303.07399*. [https://doi.org/10.48550/arXiv.2303.07399](https://doi.org/10.48550/arXiv.2303.07399)
+- Veicht, A., Sarlin, P.-E., Lindenberger, P., & Pollefeys, M. (2025). GeoCalib: Learning Single-Image Calibration with Geometric Optimization. In *Computer Vision - ECCV 2024* (pp. 1–20). Springer. [https://doi.org/10.1007/978-3-031-73661-2_1](https://doi.org/10.1007/978-3-031-73661-2_1)
+- Zhang, Y., Sun, P., Jiang, Y., Yu, D., Weng, F., Yuan, Z., Luo, P., Liu, W., & Wang, X. (2022). ByteTrack: Multi-Object Tracking by Associating Every Detection Box. In *Computer Vision - ECCV 2022* (pp. 1–21). Springer. [https://doi.org/10.1007/978-3-031-20047-2_1](https://doi.org/10.1007/978-3-031-20047-2_1)
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/reconstruction.md -->
+
+# Reconstruction
+
+!!! note "Calibration verification, not production reconstruction"
+    Use this pipeline to inspect calibration quality and export landmarks.
+    For production 3D reconstruction, use [Pose2Sim](https://github.com/perfanalytics/pose2sim) or [anipose](https://anipose.readthedocs.io/).
+    To hand a calibration to those tools, use `camera_array_aniposelib.toml`, which the GUI writes to the workspace root.
+    It holds posed cameras only, in the aniposelib TOML layout.
+    The export is checked for format but has not been round-trip tested against Pose2Sim or anipose.
+    The export contains camera calibration parameters only.
+
+The pipeline tracks 2D landmarks with ONNX pose models, then triangulates them into 3D using the calibrated cameras.
+Caliscope includes five RTMPose Halpe26 and two COCO-WholeBody cards.
+Download their weights in the app.
+Custom ONNX models with a SimCC head, such as other RTMPose variants, work through a model card.
+Caliscope can read single-output grayscale heatmaps, but SLEAP exports remain untested.
+DeepLabCut exports are not supported.
+See [Custom ONNX Trackers](onnx_trackers.md) for setup.
+
+With the built-in cards, Reconstruct estimates keypoints for the largest detection independently in each camera and frame.
+To track and link several people, use the scripting API (see [Cross-Camera Track Association](track_association.md)).
+
+## Workflow
+
+1. Navigate to the **Reconstruct** tab
+2. Select the recording you want to process from the list
+   - Recordings are detected from subfolders inside `recordings/` and from external sessions configured in **File -> Configure Paths...**
+3. Choose a tracker from the dropdown menu
+4. Click **Process** to begin landmark tracking and triangulation
+   - Before triangulating, Caliscope interpolates up to three consecutive missing 2D samples per camera and keypoint
+5. Results appear in the 3D viewer when processing completes
+6. Open the results folder link to access trajectory files
+
+## Output Files
+
+After processing, Caliscope saves outputs under `outputs/recordings/<session>/<tracker>/` (for example `outputs/recordings/walking/ONNX_rtmpose_t_halpe26/`).
+
+| File | Format | Description |
+|------|--------|-------------|
+| `xy_{tracker}.csv` | Long CSV | 2D tracked points per camera (sync_index, cam_id, frame_index, frame_time, object_id, keypoint_id, img_loc_x, img_loc_y, obj_loc_x, obj_loc_y, obj_loc_z). Written when `save_xy_points` is on in `project_settings.toml` (the default). |
+| `xyz_{tracker}.csv` | Long CSV | Triangulated 3D points (sync_index, object_id, keypoint_id, x_coord, y_coord, z_coord, frame_time) |
+| `xyz_{tracker}_labelled.csv` | Wide CSV | Named columns (e.g., nose_x, nose_y, nose_z, left_shoulder_x, ...). Assumes a single object and drops `object_id`. |
+| `xyz_{tracker}.trc` | TRC | OpenSim-compatible format for biomechanical modeling. Assumes a single object and drops `object_id`. |
+| `cam_{id}_{tracker}.mp4` | MP4 | Per-camera video with tracked points drawn on it. Written when `save_tracked_points_video` is on in `project_settings.toml` (the default). |
+| `camera_array.toml` | TOML | Snapshot of the camera calibration used for this reconstruction |
+
+### Coordinate Units
+
+All 3D coordinates are in **meters**. The physical scale is determined by the calibration target dimensions you entered during extrinsic calibration. See [Calibration Targets](calibration_targets.md#physical-size-and-world-scale) for how the board measurement you entered becomes the unit of all 3D output.
+
+## Per-Recording Camera Snapshot
+
+Each reconstruction saves a copy of `camera_array.toml` alongside its output files, so recalibrating your camera system does not invalidate previous results. Each recording retains the exact calibration parameters used to produce it.
+
+In longitudinal studies where camera positions may shift between sessions, this prevents the need to reprocess archived recordings.
+
+## Recording Tips
+
+Move slowly, light the scene evenly, and avoid harsh shadows.
+Higher frame rates reduce motion blur but need more light.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/track_association.md -->
+
+# Cross-Camera Track Association (Experimental)
+
+Person tracking gives each person a track ID that is local to one camera.
+Track 3 in camera 0 and track 1 in camera 2 may be the same person, and nothing in the tracks says so.
+`associate_tracks` decides which tracks in different cameras show the same person and gives each person one `object_id` across the rig.
+
+It needs cameras with extrinsics.
+To calibrate from a single walking subject first, see [Pose-Based Calibration](pose_based_calibration.md).
+
+!!! warning "Experimental"
+    This workflow has been checked on two sets of recordings with reference calibrations, described under [What it was tested on](#what-it-was-tested-on).
+    Its reliability on other recordings has not been established.
+    The function names and arguments may change.
+
+## Run it
+
+Three models take part.
+A detector finds person boxes, a pose model finds keypoints inside a box, and a re-identification encoder turns a box crop into a vector that is similar for crops of the same person.
+Install ONNX Runtime with `pip install "caliscope[tracking]"`.
+
+```python
+from importlib.resources import files
+from pathlib import Path
+
+from caliscope import MODELS_DIR
+from caliscope.api import (
+    CameraArray,
+    associate_tracks,
+    extract_reidentification_embeddings,
+    sample_keyframe_boxes,
+    track_objects_and_keypoints,
+)
+from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+from caliscope.trackers.model_card import ModelCard, ReidentificationCard
+from caliscope.trackers.model_download import download_and_extract_model
+from caliscope.trackers.onnx_tracker import OnnxTracker
+from caliscope.trackers.reidentification_encoder import ReidentificationEncoder
+
+VIDEOS = {
+    0: Path("recording/cam_0.mp4"),
+    1: Path("recording/cam_1.mp4"),
+    2: Path("recording/cam_2.mp4"),
+}
+cameras = CameraArray.from_toml("capture_volume/camera_array.toml")  # intrinsics and extrinsics
+EDGE_MARGIN_PX = 24
+
+# Load the three models, downloading any that are missing.
+card_dir = Path(str(files("caliscope.trackers.model_cards")))
+pose_card = ModelCard.from_toml(card_dir / "rtmpose_l_halpe26.toml", models_dir=MODELS_DIR)
+encoder_card = ReidentificationCard.from_toml(card_dir / "osnet_ain_x1_0_msmt17.toml", models_dir=MODELS_DIR)
+for card in (pose_card, pose_card.detector, encoder_card):
+    if not card.onnx_exists:
+        download_and_extract_model(card, MODELS_DIR)
+tracker = OnnxTracker(pose_card)
+encoder = ReidentificationEncoder(encoder_card)
+
+# 1. Track every box and estimate its keypoints in one pass over the videos.
+timestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+boxes, points = track_objects_and_keypoints(
+    VIDEOS,
+    tracker.detector,
+    tracker,
+    timestamps=timestamps,
+    frame_step=1,
+    min_confidence=pose_card.confidence_threshold,
+)
+
+# 2. Select sampled keypoints in memory and extract re-identification embeddings near keyframes.
+sampled = boxes.sample_for_association()
+sample_points = points.filter_to_boxes(sampled)
+reid_boxes = sample_keyframe_boxes(VIDEOS, boxes)
+embeddings = extract_reidentification_embeddings(VIDEOS, encoder, reid_boxes)
+
+# 3. Decide which tracks are the same person.
+associations = associate_tracks(sample_points, cameras, boxes, embeddings)
+print(associations.linked)
+print(associations.unresolved)
+
+# 4. Keep and relabel keypoints for every linked person in memory.
+linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=EDGE_MARGIN_PX)
+linked_points = points.filter_to_boxes(linked_boxes)
+```
+
+Association uses `sample_points` to decide cross-camera links.
+`linked_points` holds all retained keypoints for linked tracks, including frames outside the association sample, with the same `object_id` in every camera.
+It excludes boxes at or within 24 px of the image edge, keypoints below the pose card's confidence threshold, and tracks that were not linked.
+Object 0 is the person whose boxes cover the most image area, summed across cameras.
+
+Decoding full-length videos dominates multi-pass pipelines.
+`track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.filter_to_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
+`sample_keyframe_boxes` chooses boxes near video keyframes so `extract_reidentification_embeddings` can seek directly to those frames instead of decoding every frame again.
+These boxes need not match the association sample, because re-identification uses one mean embedding per track.
+The separate `track_objects` and `estimate_keypoints` functions remain available when you only need one stage.
+
+## Read the result
+
+`associate_tracks` returns a `TrackAssociations` with four tables.
+
+| Table | One row per | What it tells you |
+|---|---|---|
+| `linked` | linked track | Its `object_id`, the number of sampled moments at which it matched another track of that object, and the share of its chances to match that did match |
+| `unresolved` | track that was not linked | The reason |
+| `pair_evidence` | pair of tracks seen together in different cameras | The sampled moments both were seen at, and how many of those matched |
+| `objects` | linked object | The median detector score of its boxes and the median confidence of its sampled keypoints |
+
+Every track appears once, in `linked` or in `unresolved`.
+The reasons in `unresolved` are:
+
+- `no keypoints sampled`: the track had no keypoints at the sampled moments.
+- `camera has no extrinsics`: the track's camera is not posed.
+- `matched no track in another camera`: nothing in another camera agreed with it.
+- `conflicts with track N in the same camera`: this track and track N overlap in time and both fit the same person, so neither is linked.
+- `too few shared moments to join object N`: it matched an object, but at fewer than three shared moments.
+
+Low values in `objects` suggest the detector tracked something that is not a person.
+In one test recording it tracked a treadmill in two cameras.
+The two tracks were linked to each other correctly, and that object had a detector score of 0.24 and a keypoint confidence of 0.35, against 0.85 for the person in the same recording.
+
+Save and reload the result with `associations.to_toml(path)` and `TrackAssociations.from_toml(path)`.
+`BoxTracks` and `ImagePoints` have `to_csv` and `from_csv`, and the embeddings have `to_npz` and `from_npz`, so you can keep any stage and rerun the ones after it.
+
+## How it decides
+
+The decision has two stages.
+
+**At each sampled moment**, the boxes of all cameras are matched with the method of Dong et al. (2019), Section 3.2.
+Pairs of boxes from different cameras with at least three shared keypoints get a geometric affinity.
+It asks whether the keypoints of each box lie near the epipolar lines of the other box's keypoints.
+When both tracks have mean embeddings, Caliscope maps their cosine similarity to an appearance affinity and combines the two scores.
+The combined affinity is the geometric mean of the two, so a pair that fails the geometry cannot match however alike the crops look.
+Pairs with a missing embedding use geometry alone.
+The method then finds the set of matches that agrees around every loop of cameras: if box A matches B and B matches C, then A matches C.
+
+**Across moments**, each pair's score is its matching rate among sampled moments with at least three shared keypoints.
+A pair that matched at more than half of them counts toward a link, and a pair that matched at fewer counts against it.
+A pair seen together at fewer than three moments counts for nothing.
+Tracks are then merged into objects while the scores between them are positive on balance, taking the clearest merge first.
+Two tracks that overlap in time in one camera never join the same object.
+When two such tracks fit an object about equally well, both stay unresolved.
+
+The first stage is the published method.
+The second stage is Caliscope's own, because the published method works on one moment at a time.
+Three details of the first stage also differ from the paper:
+
+- The geometric affinity is a fixed function of the epipolar distance divided by the box size.
+  The authors' released code standardizes the pixel distances within each frame, which has no meaning when a frame holds one or two people.
+- The paper's "appearance affinity" is called the re-identification affinity here.
+- When the matches at a moment put two boxes of one camera in the same group, those two boxes are left unmatched at that moment and the rest of the group is kept.
+
+## The re-identification model
+
+The packaged encoder is OSNet-AIN x1.0 (Zhou et al., 2021), trained by its authors on the MSMT17 person re-identification dataset and published with the [Torchreid](https://github.com/KaiyangZhou/deep-person-reid) library under the MIT license.
+Caliscope downloads an [ONNX export](https://huggingface.co/mprib/osnet-ain-x1-0-msmt17-onnx) of the [original weights](https://huggingface.co/kaiyangzhou/osnet).
+
+It is trained on people.
+An embedding only supports asking whether two crops show the same individual within one recording.
+It does not say who anyone is.
+
+`ReidentificationEncoder` is passed in as an argument, so you can supply another object with an `encode(crops)` method that returns one unit-length vector per crop.
+The two similarity thresholds in `associate_tracks` were measured with this encoder.
+Another encoder needs its own.
+
+## What it was tested on
+
+Two sources with reference calibrations: the multi-person demo recording of Pose2Sim (four cameras, three people) and 16 trials from the BioCV dataset (nine cameras, one subject, with bystanders in view).
+
+Each recording was run on the full rig and on every subset of two and three cameras, 1,947 cases in all.
+In every case, the tracks of each known person that shared at least three sampled moments were linked into one object, and no object mixed a known person with a track seen alongside that person in the same camera.
+The same held with the largest allowed epipolar distance set anywhere from 0.08 to 0.60 of the box size.
+The packaged value is 0.20.
+
+The thresholds were set on these same recordings, so this is not a held-out test.
+In BioCV only the subject is labeled.
+The bystander groups were checked by reprojection error and by eye, not against labels.
+
+## References
+
+Dong, J., Jiang, W., Huang, Q., Bao, H., and Zhou, X. (2019). Fast and Robust Multi-Person 3D Pose Estimation from Multiple Views. CVPR.
+
+Zhou, K., Yang, Y., Cavallaro, A., and Xiang, T. (2021). Learning Generalisable Omni-Scale Representations for Person Re-Identification. IEEE TPAMI.
+
+Wei, L., Zhang, S., Gao, W., and Tian, Q. (2018). Person Transfer GAN to Bridge Domain Gap for Person Re-Identification. CVPR.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/onnx_trackers.md -->
+
+# Custom ONNX Trackers
+
+Caliscope can load custom ONNX pose estimation models for 2D landmark tracking. You can use models trained on your specific subjects (particular species, body regions, behavioral features) without modifying Caliscope's source code. A TOML "model card" file describes the model's input requirements and output format.
+
+After installation, ONNX models appear alongside the built-in trackers in the Reconstruct tab's dropdown menu.
+
+## Requirements
+
+!!! info "Requires the `[tracking]` extra"
+    ONNX inference on CPU requires `pip install "caliscope[tracking]"`.
+    The `[gui]` extra includes it automatically.
+
+Caliscope loads built-in model cards from the installed package.
+Put only your own cards in the models directory.
+A card there with the same filename as a built-in card is ignored.
+The `.onnx` weight files are not shipped; they can be downloaded in-app or placed manually.
+
+### In-App Download
+
+For built-in models that include a `[source]` section in their model card, Caliscope can download the weights directly:
+
+1. Open the Reconstruct tab
+2. Select an ONNX tracker from the dropdown
+3. If the weights are not yet present, a download button appears with the model's license information
+4. Click to download. The weights are fetched from the upstream source and placed in the models directory
+
+You can also download weights manually and place the `.onnx` file in the models directory. The filename must match the `model_path` field in the model card.
+
+## Setup Steps
+
+1. **Obtain or export an ONNX pose estimation model**
+   - MMPose exports of RTMPose (SimCC head) are the tested path
+   - A heatmap path exists for SLEAP-style exports but is untested (see the input contract below)
+   - DeepLabCut exports are not supported
+   - The model must output either SimCC vectors or heatmaps (see format details below)
+
+2. **Locate your models directory**
+   - Caliscope uses platform-specific data directories (see Models Directory below)
+   - The directory is created automatically on first run
+   - Place your `.onnx` model file anywhere accessible (does not need to be in the models directory)
+
+3. **Create a model card TOML file**
+   - Must be placed in the models directory
+   - Name it descriptively (e.g., `rtmpose-halpe26.toml`)
+   - See Model Card Reference below for format details
+
+4. **Restart Caliscope**
+   - At startup, Caliscope scans the models directory for `.toml` files
+   - Valid model cards are registered and appear in the tracker dropdown
+
+5. **Verify the model appears**
+   - Open Caliscope and navigate to the Reconstruct tab
+   - Your custom model should appear in the tracker selection dropdown
+
+## Models Directory
+
+Caliscope uses platform-specific data directories following standard conventions:
+
+| Platform | Models Directory |
+|----------|-----------------|
+| **Linux** | `~/.local/share/caliscope/models/` |
+| **macOS** | `~/Library/Application Support/caliscope/models/` |
+| **Windows** | `C:\Users\<user>\AppData\Local\caliscope\caliscope\models\` |
+
+Place your `.toml` model card files in this directory.
+The `.onnx` model file can live anywhere.
+Set `model_path` to an absolute path or a path relative to the models directory.
+In a script, a relative path resolves against the directory passed as `models_dir` to `ModelCard.from_toml()`.
+
+**To find your models directory:**
+
+1. Launch Caliscope
+2. Check the log file location shown in the terminal output
+3. The models directory is in the same parent directory
+
+Or from Python:
+
+```python
+from caliscope import MODELS_DIR
+
+print(MODELS_DIR)
+```
+
+## Model Card Reference
+
+A model card is a TOML file that describes your ONNX model's configuration. Here's a complete annotated example:
+
+```toml
+[model]
+# Display name in the GUI (optional, defaults to the .onnx filename if omitted)
+name = "RTMPose-t Halpe26"
+
+# Path to your ONNX model file (required): absolute, or relative to the models directory
+model_path = "/home/user/models/rtmpose-t-halpe26.onnx"
+
+# Output format: "simcc" or "heatmap" (required)
+format = "simcc"
+
+# Model input dimensions as [width, height] (required)
+input_size = [192, 256]
+
+# Minimum confidence to report a point (optional, default 0.3)
+# Lower values include more detections but may increase false positives
+confidence_threshold = 0.3
+
+# Keypoint name-to-index mapping (required)
+# Maps human-readable names to the model's output indices
+[points]
+nose = 0
+left_eye = 1
+right_eye = 2
+left_ear = 3
+right_ear = 4
+left_shoulder = 5
+right_shoulder = 6
+left_elbow = 7
+right_elbow = 8
+left_wrist = 9
+right_wrist = 10
+left_hip = 11
+right_hip = 12
+left_knee = 13
+right_knee = 14
+left_ankle = 15
+right_ankle = 16
+head = 17
+neck = 18
+hip = 19
+left_big_toe = 20
+right_big_toe = 21
+left_small_toe = 22
+right_small_toe = 23
+left_heel = 24
+right_heel = 25
+
+# Wireframe segments for 3D visualization (optional)
+# Each segment connects two points with a colored line
+[segments.shoulders]
+color = "y"  # Matplotlib color string (single char or full name)
+points = ["left_shoulder", "right_shoulder"]
+
+[segments.left_arm]
+color = "g"
+points = ["left_shoulder", "left_elbow"]
+
+[segments.left_forearm]
+color = "g"
+points = ["left_elbow", "left_wrist"]
+
+[segments.right_arm]
+color = "r"
+points = ["right_shoulder", "right_elbow"]
+
+[segments.right_forearm]
+color = "r"
+points = ["right_elbow", "right_wrist"]
+
+[segments.pelvis]
+color = "y"
+points = ["left_hip", "right_hip"]
+
+[segments.left_flank]
+color = "y"
+points = ["left_hip", "left_shoulder"]
+
+[segments.right_flank]
+color = "y"
+points = ["right_hip", "right_shoulder"]
+
+[segments.left_thigh]
+color = "g"
+points = ["left_hip", "left_knee"]
+
+[segments.left_shank]
+color = "g"
+points = ["left_knee", "left_ankle"]
+
+[segments.right_thigh]
+color = "r"
+points = ["right_hip", "right_knee"]
+
+[segments.right_shank]
+color = "r"
+points = ["right_knee", "right_ankle"]
+
+[segments.neck_segment]
+color = "y"
+points = ["neck", "head"]
+```
+
+### Required Fields
+
+| Field | Description |
+|-------|-------------|
+| `model.model_path` | Path to the `.onnx` file: absolute, or relative to the models directory |
+| `model.format` | Either `"simcc"` or `"heatmap"` (see format details below) |
+| `model.input_size` | `[width, height]` as the model expects (not your video resolution) |
+| `[points]` | Maps point name (string) to output index (integer) |
+
+### Optional Fields
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `model.name` | ONNX filename stem | Display name in the GUI |
+| `model.confidence_threshold` | `0.3` | Minimum confidence to report a point (0.0 to 1.0) |
+| `[segments.*]` | None | Wireframe segment definitions for 3D visualization |
+| `[source]` | None | Download metadata for in-app weight fetching (see below) |
+| `[detector]` | None | Names a person-detector card for top-down cropping (see below) |
+| `[stature]` | None | Keypoint chain for the stature scale cue (see below) |
+
+### Detector Section
+
+```toml
+[detector]
+card = "yolox_s_person"
+```
+
+`card` is the filename stem of a detector card, looked up beside the pose card and then among the built-in cards.
+With a detector, pose runs on a crop around the largest person box in each frame, and a frame with no person yields no keypoints.
+Without one, pose runs once on the full frame.
+In-app download also fetches the detector's weights.
+
+### Stature Section
+
+```toml
+[stature]
+left_path = ["left_heel", "left_ankle", "left_knee", "left_hip", "left_shoulder"]
+right_path = ["right_heel", "right_ankle", "right_knee", "right_hip", "right_shoulder"]
+shoulders = ["left_shoulder", "right_shoulder"]
+head = "head"
+```
+
+These point names define the chain that `ModelCard.stature_cue` measures.
+Each path needs at least two names, and every name must exist in `[points]`.
+The built-in Halpe26 cards define this section; the COCO-WholeBody cards do not.
+See [Set metric scale](scripting.md#set-metric-scale) for how the cue is used.
+
+### Wireframe Segments
+
+Each segment definition requires:
+- `color`: Matplotlib color string (e.g., `"r"`, `"blue"`, `"#FF5733"`)
+- `points`: 2-element list of point names (must exist in `[points]` section)
+
+Segments are used by the 3D visualizer to draw connections between keypoints, making it easier to interpret motion trajectories.
+
+### Source Section (For In-App Download)
+
+Model cards can include a `[source]` section that enables in-app downloading of weights. This is optional.
+Custom models without a `[source]` section work normally but require manual placement of the `.onnx` file.
+
+```toml
+[source]
+url = "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-t_simcc-body7_pt-body7-halpe26_700e-256x192-6020f8a6_20230605.zip"
+extraction = "zip_end2end"
+license = "Apache-2.0"
+license_url = "https://github.com/open-mmlab/mmpose/blob/main/LICENSE"
+file_size_mb = 13
+sha256 = "de5fa6ef754e1b19a0f8199d53affef122813e30c580c48be87fcf86c4ec47a7"
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `url` | Yes | Direct download URL for the model weights |
+| `extraction` | Yes (when `url` present) | How to handle the download: `"zip_end2end"` (extract `.onnx` from zip) or `"direct"` (URL points directly to `.onnx`) |
+| `license` | No | SPDX license identifier shown to user before download |
+| `license_url` | No | Link to the full license text |
+| `file_size_mb` | No | Approximate download size shown in the UI |
+| `sha256` | No | SHA-256 hash for integrity verification after download |
+
+## SimCC vs Heatmap Formats
+
+Set `model.format` to match your model's output type:
+
+- **`"simcc"`**: RTMPose and other models using the SimCC head. Two output tensors (X and Y distributions).
+- **`"heatmap"`**: one output tensor (2D heat image per keypoint), intended for SLEAP-style exports and untested.
+
+Caliscope resizes the frame (or detector crop) to `input_size` without letterboxing, converts it to grayscale, and feeds a `(1, 1, H, W)` uint8 array with no normalization.
+It expects exactly one output shaped `(1, K, H, W)`.
+Heatmap models that take RGB or normalized input, use NHWC layout, or emit more than one output (such as DeepLabCut's heatmap plus location-refinement outputs) will not work.
+
+Check the ONNX input and output shapes against the requirements above before choosing a format.
+
+## Built-in Model Cards
+
+The following RTMPose models ship as built-in model cards.
+Weights are downloaded in-app on first use.
+
+| Model | Format | Input Size | Keypoints | Download Size | Notes |
+|-------|--------|------------|-----------|---------------|-------|
+| RTMPose-t Halpe26 | SimCC | 192×256 | 26 | 13 MB | Fastest, good for real-time |
+| RTMPose-s Halpe26 | SimCC | 192×256 | 26 | 21 MB | Balanced speed/accuracy |
+| RTMPose-m Halpe26 | SimCC | 192×256 | 26 | 50 MB | Higher accuracy |
+| RTMPose-l Halpe26 | SimCC | 192×256 | 26 | 100 MB | High accuracy |
+| RTMPose-x Halpe26 | SimCC | 288×384 | 26 | 178 MB | Highest accuracy, largest input |
+| RTMPose-m COCO-WholeBody | SimCC | 192×256 | 133 | 64 MB | Body, feet, face, and hands |
+| RTMPose-l COCO-WholeBody | SimCC | 288×384 | 133 | 120 MB | Body, feet, face, and hands |
+
+Halpe26 covers body and feet.
+COCO-WholeBody also includes face and hands.
+All are licensed under Apache-2.0 by OpenMMLab.
+
+The built-in YOLOX person-detector cards and the OSNet re-identification card are not trackers and do not appear in the dropdown.
+
+Other RTMPose variants should work with appropriate model card configuration.
+If you successfully use a model not listed here, consider contributing the model card.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| Model not in dropdown | TOML not in models dir, syntax error, or missing required field | Check the terminal log on launch |
+| Few/no detections | Wrong `input_size` or threshold too high | Match `input_size` to training config; try `confidence_threshold = 0.1` |
+| Wrong keypoint positions | `[points]` indices don't match model output ordering | Check your framework's keypoint convention (COCO vs Halpe vs OpenPose differ) |
+| Model file not found | Typo, or a relative path that is not under the models directory | Use an absolute path, or put the `.onnx` file in the models directory |
+
+## Limitations
+
+!!! note "Current limitations"
+    The Reconstruct tab tracks one person per camera (the largest detected box).
+    Multi-person tracking and cross-camera linking are available from the scripting API; see [Cross-Camera Track Association](track_association.md).
+    For headless scripting, install `"caliscope[tracking-gpu]"` in a separate environment to try CUDA with CPU fallback.
+
+---
+
+<!-- source: https://mprib.github.io/caliscope/scripting.md -->
+
+# Scripting API
+
+Caliscope's calibration pipeline is available as Python functions.
+You can run intrinsic and extrinsic calibration from a script without the GUI.
+
+The standard install includes the API:
+
+```bash
+uv pip install caliscope             # calibration library + scripting API
+uv pip install "caliscope[tracking]" # adds ONNX pose tracking for headless scripts
+uv pip install "caliscope[gui]"      # adds desktop app, 3D visualization, and pose tracking
+```
+
+Everything below uses the `caliscope.api` module.
+A complete working script is in `scripts/demo_api.py`.
+For a complete pose-based calibration recipe using a person and RTMPose, see [Pose-Based Calibration](pose_based_calibration.md).
+
+For an alternate workflow, `scripts/demo/demo_shared_video_calibration.py` calibrates both intrinsics and extrinsics from one synchronized ChArUco recording.
+The script detects the board once, uses each camera's observations for intrinsic calibration, then uses the combined observations for extrinsic calibration.
+The recording must include varied board positions and tilts in every camera as well as simultaneous views across cameras.
+
+## Imports
+
+```python
+from pathlib import Path
+from caliscope.api import (
+    CameraDistance,
+    Charuco,
+    CharucoTracker,
+    CameraArray,
+    CaptureVolume,
+    ConstraintSet,
+    extract_image_points,
+    extract_image_points_multicam,
+    calibrate_intrinsics,
+    calibrate_extrinsics,
+    estimate_vertical,
+)
+from caliscope.reporting import (
+    print_intrinsic_report,
+    print_extrinsic_report,
+    print_camera_pair_coverage,
+)
+```
+
+`caliscope.api` re-exports the domain classes and calibration functions.
+`caliscope.reporting` provides Rich terminal output for quality inspection.
+
+## Step 1: Define the calibration target
+
+Create a Charuco board matching the physical board you recorded:
+
+```python
+charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0)
+tracker = CharucoTracker(charuco)
+```
+
+`square_size_cm` sets the scale of all calibrated coordinates.
+A 3.0 cm square produces corners spaced 0.03 m apart in object space.
+Measure your printed board and use the actual size.
+
+For a two-sided board on a real substrate, pass the measured `thickness_cm` so back-face detections are modeled at their true depth. See [Two-Sided Boards and Thickness](calibration_targets.md#two-sided-boards-and-thickness) for mounting and coverage requirements:
+
+```python
+charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0, thickness_cm=0.6)
+```
+
+### Printing the board
+
+The GUI's board panel also collects a board width, height, and unit.
+Those dimensions never reach the calibration.
+Both the GUI and `from_squares` pin the geometry to the measured square size, so the width and height set only the aspect ratio of the printed image.
+A board built by `from_squares` and the same board configured in the GUI produce identical corner positions.
+
+Use the full constructor when you want a printable board sized to your paper:
+
+```python
+charuco = Charuco(
+    columns=4,
+    rows=5,
+    board_width=8.5,
+    board_height=11.0,
+    units="inch",
+    square_size_override_cm=5.4,
+)
+charuco.save_image("charuco.png")
+charuco.save_mirror_image("charuco_mirror.png")
+```
+
+Print it, measure a square with calipers, and pass the measurement as `square_size_override_cm`.
+Printers rescale.
+The mirror image is the back face of a two-sided board.
+
+## Step 2: Build a camera array from video metadata
+
+```python
+intrinsic_videos = {
+    0: Path("intrinsic/cam_0.mp4"),
+    1: Path("intrinsic/cam_1.mp4"),
+    2: Path("intrinsic/cam_2.mp4"),
+    3: Path("intrinsic/cam_3.mp4"),
+}
+cameras = CameraArray.from_video_metadata(intrinsic_videos)
+```
+
+This reads resolution and frame rate from each video and creates uncalibrated `CameraData` entries.
+The dictionary keys are camera IDs, which must stay consistent across intrinsic and extrinsic videos.
+
+## Step 3: Intrinsic calibration
+
+For each camera, extract charuco corners from the intrinsic video, then solve for the camera matrix and distortion coefficients:
+
+```python
+for cam_id, video in intrinsic_videos.items():
+    points = extract_image_points(video, cam_id, tracker, frame_step=5)
+    cal = calibrate_intrinsics(points, cameras[cam_id])
+    cameras[cam_id] = cal.camera
+
+    print_intrinsic_report(cal)
+```
+
+`frame_step=5` processes every 5th frame.
+Intrinsic calibration needs roughly 30 diverse frames, so skipping frames saves time without sacrificing quality.
+
+`extract_image_points` shows a Rich progress bar by default.
+Pass `progress=None` to suppress it.
+
+`calibrate_intrinsics` returns an `IntrinsicCalibrationOutput` containing the calibrated `CameraData` and an `IntrinsicCalibrationReport` with RMSE and coverage metrics.
+`print_intrinsic_report` prints these with color-coded quality badges.
+
+For standard cameras, `calibrate_intrinsics` keeps the `k3` distortion term at zero by default (`fix_k3=True`).
+Pass `fix_k3=False` to fit it.
+If `k3` comes out nonzero, extrinsic calibration holds that camera's intrinsics fixed while still solving its position and orientation.
+Fisheye cameras do not use `k3`, so passing `fix_k3=False` for one raises `CalibrationError`.
+See [Camera Model Considerations](intrinsic_calibration.md#camera-model-considerations) for why `k3` is off by default.
+
+Intrinsic calibration is recommended before extrinsic calibration.
+Although the extrinsic pipeline has an experimental path that estimates intrinsics from scratch (see [Calibrating without intrinsics](#calibrating-without-intrinsics-experimental)), it depends on passing the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check).
+If that check fails, the pipeline falls back to rough guesses for focal length and distortion.
+
+To save intrinsics-only cameras for [pose-based calibration](pose_based_calibration.md), call `cameras.to_toml("camera_array.toml")`.
+
+## Step 4: Extract time-aligned points for extrinsic calibration
+
+```python
+extrinsic_videos = {
+    0: Path("extrinsic/cam_0.mp4"),
+    1: Path("extrinsic/cam_1.mp4"),
+    2: Path("extrinsic/cam_2.mp4"),
+    3: Path("extrinsic/cam_3.mp4"),
+}
+ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
+```
+
+The function uses up to one worker per camera, limited by available CPUs and capped at eight workers.
+It aligns frames by timestamp and tracks the aligned frames.
+The result is a single `ImagePoints` DataFrame with observations from all cameras.
+See [Point tables](#point-tables) for its columns.
+
+If your cameras were not hardware-synchronized, pass a timestamps file:
+
+```python
+ext_points = extract_image_points_multicam(extrinsic_videos, tracker, timestamps="timestamps.csv", frame_step=3)
+```
+
+`frame_step` works on time-aligned moments, not raw frames.
+`frame_step=10` processes every 10th synchronized moment.
+
+If a camera recorded sideways, give it a quarter-turn count, the same value the GUI's rotate buttons set:
+
+```python
+ext_points = extract_image_points_multicam(extrinsic_videos, tracker, rotation_counts={2: 1, 3: -1})
+```
+
+Rotation decides only what the tracker sees.
+Detected points come back in original image coordinates either way, so calibration results do not change.
+Charuco, ArUco, and chessboard detection is already rotation-invariant and ignores the setting.
+ONNX pose trackers need it because they were trained on upright people.
+
+### Check camera pair coverage
+
+Before calibrating, verify that camera pairs share enough observations:
+
+```python
+print_camera_pair_coverage(ext_points)
+```
+
+This prints a lower-triangle grid of shared observation counts and flags structural problems (e.g., a camera pair with zero overlap).
+
+## Step 5: Calibrate
+
+`calibrate_extrinsics` runs the same pipeline as the GUI's Calibrate button: bootstrap camera poses from pairwise PnP, robust bundle adjustment, outlier filtering, and a final re-optimization.
+
+```python
+constraints = ConstraintSet.from_charuco(charuco)
+run = calibrate_extrinsics(ext_points, cameras, constraints)
+volume = run.capture_volume
+```
+
+The constraints feed the board's known corner geometry into bundle adjustment as rigidity information, which stabilizes the solution and locks world scale.
+Build them from the same board definition you used for tracking.
+
+Two keyword arguments matter most:
+
+- `refine_intrinsics` (default `True`): adjust each camera's focal length and leading distortion (`k1`, `k2`) along with the camera poses.
+  Cameras that cannot be refined (fisheye, nonzero `k3`, or out-of-bounds distortion) stay locked and are excluded from the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check).
+  If any remaining camera has too little near-to-far coverage, refinement is skipped for the whole rig.
+- `filter_percentile` (default `2.5`): the worst percentage of observations removed per camera between the two optimization passes.
+
+The returned `CalibrationRun` carries the calibrated volume plus diagnostics:
+
+```python
+run.capture_volume  # the calibrated CaptureVolume
+run.refined_cam_ids  # cameras whose intrinsics were refined
+run.intrinsic_refinement_skipped  # True if refinement was requested but skipped by the depth-ratio check
+run.synthesized_cam_ids  # cameras whose intrinsics started from a blind guess
+run.intrinsic_estimates  # initial vs recovered f, k1, k2 per camera
+run.dropped_static_markers  # static markers excluded for moving (ArUco path)
+```
+
+Per-camera near/far depth ratios are available via `compute_depth_ratios(run.capture_volume)` (`from caliscope.core.scale_accuracy import compute_depth_ratios`).
+
+Check `intrinsic_refinement_skipped` when you expected refinement: a `True` here with poor results usually means the target was not moved toward and away from the cameras enough.
+
+`calibrate_extrinsics` accepts a `progress` callback (`progress=lambda pct, msg: print(pct, msg)`); it runs silently by default.
+
+### Manual pipeline control
+
+The one-call pipeline is built from pieces you can also drive yourself:
+
+```python
+volume = CaptureVolume.bootstrap(ext_points, cameras, constraints=constraints)
+volume = volume.optimize(strict=False)
+volume = volume.filter_by_percentile_error(2.5)
+volume = volume.optimize(strict=False)
+```
+
+`bootstrap` estimates initial camera positions from pairwise PnP and triangulates 3D points.
+`optimize` runs bundle adjustment.
+Both return new `CaptureVolume` instances (the originals are unchanged).
+Reach for this when you want a nonstandard sequence, for example extra filter passes or intermediate inspection.
+Otherwise prefer `calibrate_extrinsics`, which adds the robust loss, the depth-ratio check, and the static-marker guard.
+
+## Step 6: Align to object coordinates
+
+```python
+sync_idx = volume.unique_sync_indices[len(volume.unique_sync_indices) // 2]
+volume = volume.align_to_object(sync_idx)
+```
+
+This applies a similarity transform (Umeyama algorithm) that aligns the world coordinate frame to the board's position at the chosen sync index.
+Pick a frame where the board is at your desired origin.
+
+### Rotate the axes
+
+The board rarely lands with its axes where your lab convention wants them.
+`rotate` turns the whole volume, cameras and points together.
+It is what the GUI's X, Y, and Z buttons call:
+
+```python
+volume = volume.rotate("x", 90)
+volume = volume.rotate("z", -90)
+```
+
+Positive angles follow the right-hand rule: counter-clockwise looking down the positive axis toward the origin.
+The GUI buttons are fixed at 90 degrees, but any angle works here.
+
+### Shift the origin
+
+`translate` moves the whole volume by a fixed offset in meters:
+
+```python
+volume = volume.translate(z=0.02)
+```
+
+Shape and scale do not change, only where the rig sits in world coordinates.
+Positive z raises everything.
+This is the primitive `grounded` and `centered` are built on, exposed for the shifts they do not cover.
+
+### Orienting to gravity without a board
+
+A pose-based calibration has no board to align to, so the orientation comes from the scene instead.
+Estimate the vertical direction from the extrinsic calibration videos before you orient the volume:
+
+```python
+vertical = estimate_vertical(extrinsic_videos, cameras)
+volume = volume.oriented(up=vertical.up_per_cam)  # +Z becomes vertical
+volume = volume.scaled(CameraDistance(cam_a=0, cam_b=3, meters=4.2))
+volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.02)
+volume = volume.centered()  # XY origin at the camera centroid
+```
+
+Set the vertical direction and metric scale before grounding.
+You can call `oriented` and `scaled` in either order.
+`grounded` assumes Z is vertical and its height offset is in meters.
+`centered` changes only XY, so it can follow grounding without changing floor height.
+`oriented` takes a per-camera up vector, which `estimate_vertical` produces from the video.
+
+### Set metric scale
+
+Use a measured camera baseline when you have one:
+
+```python
+volume = volume.scaled(CameraDistance(cam_a=0, cam_b=3, meters=4.2))
+```
+
+Otherwise, a Halpe26 model card can create a stature cue from the subject's measured standing height.
+Of the built-in cards, the Halpe26 variants define the required `[stature]` chain.
+Custom cards can define their own.
+Load the same card used for pose tracking, then pass its cue to `scaled`:
+
+```python
+from importlib.resources import files
+
+from caliscope import MODELS_DIR
+from caliscope.trackers.model_card import ModelCard
+
+card_path = Path(str(files("caliscope.trackers.model_cards"))) / "rtmpose_l_halpe26.toml"
+card = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
+volume = volume.scaled(card.stature_cue(meters=1.78))
+```
+
+By default, the cue uses the pose keypoints for `object_id=0` in the volume you scale, not a separate `triangulate` result.
+To use an associated person, apply the [`associate_tracks`](track_association.md) links before building the volume.
+A volume calibrated from a board holds board corners, not keypoints, so the cue does not apply.
+
+`stature_cue(meters=...)` returns a `Stature` with default options.
+To measure another object or set the uncertainty, replace fields on the cue or build `Stature` directly:
+
+```python
+from dataclasses import replace
+
+cue = replace(card.stature_cue(meters=1.78), object_id=1, sigma_m=0.03)
+volume = volume.scaled(cue)
+```
+
+`sigma_m` defaults to 1% of `meters`.
+`scaled` fits multiple distance cues by inverse-variance-weighted least squares.
+It warns when a pair's implied scale factors differ by more than twice their combined scale uncertainty.
+A `CameraDistance` defaults to `sigma_m=0.01`.
+Because the stature chain only approximates standing height (see below), raise its `sigma_m` if a tape-measured camera distance should dominate.
+
+For each complete frame, the stature cue sums heel-to-ankle, ankle-to-knee, knee-to-hip, and hip-to-shoulder distances on each side.
+It averages the two side totals, adds the distance from the shoulder midpoint to the head, and takes the median across frames.
+It applies no posture filter or correction factor.
+The chain only approximates standing height.
+The heel keypoint sits above the floor, and joint-to-joint segments are not perfectly vertical even in a standing pose.
+Pass the subject's measured standing height as `meters`, and expect some scale bias from these differences.
+Frames missing any required point are skipped.
+If no complete frames remain, the cue raises `ValueError`.
+`stature_cue` also raises `ValueError` for model cards without a stature chain or whose chain names points absent from the card.
+
+### Aligning to the floor without a board
+
+You may have one point that should align with the ground plane, such as a marker on the foot.
+The `grounded` method will shift the cameras and tracked subject such that the lowest point intersects with the ground plane.
+Supply `lowest_point_height_m` yourself when that point has a known height above the floor.
+Model cards do not provide a floor-height default.
+
+```python
+volume = volume.grounded()
+```
+
+If the chosen reference point sits above the true floor (for example, when using `mode="pooled_1st_percentile"` where tracked foot points sit about 2 cm above the ground plane), supply `lowest_point_height_m` to offset it:
+
+```python
+volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.02)
+```
+
+The above places the 1st-percentile keypoint height 2 cm above `z = 0`.
+
+With the default single-lowest-point mode, one noisy 3D point dipping below the real floor will lift the rest of the reconstruction above `z = 0` (and adding a positive `lowest_point_height_m` will lift it further).
+`mode="pooled_1st_percentile"` ignores extreme low outliers and had lower variability in the [BioCV validation](validation.md#orienting-scaling-and-setting-floor-height-without-a-board), though it placed the unpadded floor about 24 mm above the force plates on average (compared with 16 mm below for the single lowest point).
+Inspect the grounded reconstruction in the viewer before choosing an offset for your setup.
+
+## Step 7: Inspect results
+
+```python
+print_extrinsic_report(volume)
+```
+
+The report shows optimization status, reprojection error percentiles, per-camera breakdowns, and scale accuracy metrics when known target distances are available for comparison.
+
+## Step 8: Save
+
+```python
+volume.save("capture_volume")
+```
+
+This writes `camera_array.toml`, `image_points.csv`, and `world_points.csv` to the directory, plus `constraints.toml` when the volume carries constraints.
+To reload later:
+
+```python
+volume = CaptureVolume.load("capture_volume")
+cameras = CameraArray.from_toml("capture_volume/camera_array.toml")
+```
+
+### Aniposelib export
+
+Pose2Sim, anipose, and other aniposelib-compatible tools want their own TOML layout.
+The GUI writes one to the workspace root every time it saves.
+A script asks for it:
+
+```python
+volume.camera_array.to_aniposelib_toml("camera_array_aniposelib.toml")
+```
+
+Only posed cameras are written, with rotations as Rodrigues vectors.
+The `[metadata]` error value is a placeholder (`0.0`).
+The file is checked for format but has not been round-trip tested in Pose2Sim or anipose.
+`save` leaves this out on purpose.
+Its directory stays a self-contained snapshot of the calibration, not a mix of snapshot and handoff files.
+
+## Track a primary person before pose estimation
+
+For human recordings, you can select one person's box track before estimating keypoints:
+
+```python
+from caliscope.api import BoxTracks, track_objects_and_keypoints
+from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+
+timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {cam_id: 0 for cam_id in videos})
+box_tracks, all_points = track_objects_and_keypoints(
+    videos,
+    pose_tracker.detector,
+    pose_tracker,
+    timestamps=timestamps,
+    frame_step=4,
+    min_confidence=pose_tracker.card.confidence_threshold,
+)
+subject_boxes = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
+image_points = all_points.filter_to_boxes(subject_boxes)
+```
+
+`track_objects_and_keypoints` decodes each video once and returns boxes and keypoints for every track.
+`filter_to_boxes` keeps the keypoints whose box is in `subject_boxes` and copies each box's `object_id` onto them, in memory.
+Before that step, every keypoint carries its track's negative (unlinked) `object_id`.
+
+To estimate keypoints only in selected boxes, run tracking first and reread the videos for keypoint inference:
+
+```python
+from caliscope.api import estimate_keypoints, track_objects
+
+box_tracks = track_objects(videos, pose_tracker.detector, timestamps=timestamps, frame_step=4)
+subject_boxes = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
+image_points = estimate_keypoints(
+    videos, pose_tracker, subject_boxes, min_confidence=pose_tracker.card.confidence_threshold
+)
+```
+
+`BoxTracks` stores observed boxes, camera-local track IDs, source frame indices, image dimensions and inference rotations.
+The supplied `SynchronizedTimestamps` object determines `sync_index` and `frame_time`.
+`frame_index` remains the decoded source-frame index.
+With `from_anchor_frames`, a frame's time is `(frame_index - anchor_frame) / FPS` for its camera.
+Frames before the anchor have negative times.
+Choose anchors known to show the same instant across cameras.
+This workflow does not infer timing offsets or normalize video durations.
+`primary_tracks` keeps the track whose boxes cover the most image area in each camera, counting each pixel once, and gives its boxes `object_id` 0.
+It assumes the largest track in every camera shows the same person and does not check that across cameras.
+Filtering returns a new container, leaving the original available for inspection.
+`exclude_edge_boxes` drops boxes touching a border margin in original image pixels (default `24`) to keep border-clipped detections out of calibration.
+The keypoint pass uses the saved frame correspondence and rotations; it does not independently resynchronize the videos.
+The supplied detector and pose tracker are shared across camera workers and must support concurrent inference; each camera has its own box-association state.
+
+Use `box_tracks.to_csv(path)` and `BoxTracks.from_csv(path)` to save and reload the box stage.
+When the tracker detects nothing, `track_objects`, `track_objects_and_keypoints`, and `estimate_keypoints` return empty containers with their usual schema.
+No source gaps are filled.
+`extract_image_points` and `extract_image_points_multicam` raise `CalibrationError` when the tracker detects nothing.
+See [pose-based calibration](pose_based_calibration.md) for model setup, recording assumptions and the complete workflow.
+To link several people across calibrated cameras, see [cross-camera track association](track_association.md), which also covers `sample_keyframe_boxes` and `filter_to_boxes` on association samples.
+
+## Triangulate with calibrated cameras
+
+To reconstruct detected image points with known camera poses:
+
+```python
+world_points = image_points.triangulate(cameras, min_views=3)
+world_points.to_csv("world_points.csv")
+```
+
+`min_views` is the minimum number of distinct posed cameras observing each keypoint at a synchronized moment.
+The default is two.
+Points below the minimum are omitted, leaving gaps in the reconstruction.
+This setting applies to this scripting call; it does not change the GUI's reconstruction settings.
+The GUI interpolates up to three consecutive missing 2D samples per camera and keypoint before triangulation.
+The scripting call triangulates the supplied points directly.
+Rows with a negative (unlinked) `object_id` are dropped with a `CalibrationWarning`.
+If every row is unlinked, `triangulate` raises `CalibrationError`.
+
+For objects declared static with `static_object_ids`, observations are pooled across frames and the minimum counts distinct cameras over those pooled observations.
+Repeated observations from one camera count as one view.
+
+## Point tables
+
+`ImagePoints` and `WorldPoints` wrap pandas DataFrames, available as `.df`.
+
+| `ImagePoints` column | Meaning |
+|---|---|
+| `sync_index` | Synchronized moment |
+| `cam_id` | Camera |
+| `object_id` | Object the point belongs to; negative means unlinked |
+| `keypoint_id` | Keypoint (board corner or pose landmark) within the object |
+| `img_loc_x`, `img_loc_y` | Pixel location in the original image |
+| `obj_loc_x`, `obj_loc_y`, `obj_loc_z` | Known location on the target in its own frame (empty for pose keypoints) |
+| `track_id` | Optional. Camera-local track from person tracking |
+| `frame_index` | Optional. Source video frame |
+
+| `WorldPoints` column | Meaning |
+|---|---|
+| `sync_index` | Synchronized moment |
+| `object_id`, `keypoint_id` | As in `ImagePoints` |
+| `x_coord`, `y_coord`, `z_coord` | World position in meters |
+| `frame_time` | Time of the moment in seconds, when known |
+
+Person tracking gives each camera-local track a negative `object_id` until it is linked across cameras.
+`primary_tracks` (with `filter_to_boxes` or `estimate_keypoints`) or `associate_tracks` with `apply_associations` assigns non-negative IDs.
+Triangulation and calibration use only rows with a non-negative `object_id`.
+
+## Calibrating without intrinsics (experimental)
+
+!!! warning "Experimental"
+    This path passes synthetic tests but has not been validated on real-world data. The recommended workflow is to calibrate intrinsics first.
+
+When a camera in the array has no intrinsics, `calibrate_extrinsics` synthesizes a starting guess from the resolution and recovers focal length and leading distortion during bundle adjustment.
+See [Skipping Intrinsic Calibration](extrinsic_calibration_reference.md#skipping-intrinsic-calibration) for prerequisites.
+
+```python
+from caliscope.api import (
+    ArucoMarkerSet,
+    ArucoTracker,
+    CameraArray,
+    ConstraintSet,
+    calibrate_extrinsics,
+    extract_image_points_multicam,
+)
+
+cameras = CameraArray.from_video_metadata(extrinsic_videos)
+marker_set = ArucoMarkerSet.from_toml("calibration/targets/aruco_marker_set.toml")
+tracker = ArucoTracker(dictionary=marker_set.dictionary, marker_set=marker_set)
+constraints = ConstraintSet.from_marker_set(marker_set)
+
+ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
+result = calibrate_extrinsics(ext_points, cameras, constraints)
+```
+Calibrate fisheye cameras intrinsically first, then run the same extrinsic pipeline.
+
+## Chessboard extrinsics
+
+A plain chessboard can drive the same extrinsic pipeline.
+The GUI does not offer it.
+The board must meet the symmetry condition in the warning below.
+
+```python
+from caliscope.api import (
+    Chessboard,
+    ChessboardTracker,
+    ConstraintSet,
+    calibrate_extrinsics,
+    extract_image_points_multicam,
+)
+
+chessboard = Chessboard(rows=6, columns=9, square_size_cm=3.0)
+tracker = ChessboardTracker(chessboard)
+constraints = ConstraintSet.from_chessboard(chessboard)
+
+ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
+run = calibrate_extrinsics(ext_points, cameras, constraints)
+```
+
+`rows` and `columns` count internal corners, not squares.
+`square_size_cm` is required here.
+`ConstraintSet.from_chessboard` raises without it, because the recovered world scale would otherwise be wrong.
+Detection is all-or-nothing, so a frame where any corner is cut off or covered contributes nothing.
+
+!!! warning "Corner ordering and board symmetry"
+    Use a board with one odd and one even inner-corner count, like the 6x9 example above.
+    A board with both counts even or both odd looks identical after a half turn, so the detector cannot tell the two orientations apart.
+    When two cameras see opposite orientations, corner ids reverse and triangulation silently pairs the wrong points.
+    A ChArUco or ArUco target does not have this problem.
+
+## Matching the GUI
+
+The desktop app and scripting API use the same calibration code.
+Match refinement and filtering settings when comparing results.
+For the one reconstruction difference, see [Triangulate with calibrated cameras](#triangulate-with-calibrated-cameras).
+
+| GUI control | API equivalent |
+|---|---|
+| Board shape and square size | `Charuco.from_squares(columns, rows, square_size_cm)` |
+| Board size and units | Print-only. Use the full `Charuco(...)` constructor. |
+| Invert | `Charuco.from_squares(..., inverted=True)` |
+| Save board PNG, mirror PNG | `charuco.save_image(path)`, `charuco.save_mirror_image(path)` |
+| Camera rotate buttons | `rotation_counts={cam_id: turns}` at extraction |
+| Calibrate | `calibrate_extrinsics(points, cameras, constraints)` |
+| Refine intrinsics checkbox | `refine_intrinsics=True` |
+| Filter outliers | `filter_percentile=2.5` |
+| Set origin at frame | `volume.align_to_object(sync_index)` |
+| X, Y, Z rotate buttons | `volume.rotate(axis, degrees)` |
+| No GUI equivalent | `volume.translate(x, y, z)` |
+| Saving a calibration | `volume.save(directory)` |
+| `camera_array_aniposelib.toml` | `volume.camera_array.to_aniposelib_toml(path)` |

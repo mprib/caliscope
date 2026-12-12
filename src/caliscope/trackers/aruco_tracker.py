@@ -42,10 +42,10 @@ class ArucoTracker(Tracker):
 
     def __init__(
         self,
-        dictionary=cv2.aruco.DICT_4X4_100,
-        inverted=False,
+        dictionary: int = cv2.aruco.DICT_4X4_100,
+        inverted: bool = False,
         marker_set: ArucoMarkerSet | None = None,
-    ):
+    ) -> None:
         """
         Args:
             dictionary: OpenCV ArUco dictionary to use for detection
@@ -69,7 +69,9 @@ class ArucoTracker(Tracker):
     def pixel_format(self) -> PixelFormat:
         return PixelFormat.GRAY
 
-    def _detect_markers(self, gray_frame):
+    def _detect_markers(
+        self, gray_frame: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | tuple[None, None, None]:
         """Internal helper to detect markers and format results.
         Returns (object_ids, keypoint_ids, all_corners) or (None, None, None) if no markers.
         """

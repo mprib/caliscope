@@ -7,6 +7,7 @@ import logging
 import cv2
 import numpy as np
 
+from caliscope.core.charuco import Charuco
 from caliscope.packets import PixelFormat, PointPacket
 from caliscope.tracker import Tracker
 
@@ -21,7 +22,7 @@ _MIN_REFINED_PITCH_RATIO = 0.5
 
 
 class CharucoTracker(Tracker):
-    def __init__(self, charuco):
+    def __init__(self, charuco: Charuco) -> None:
         # need camera to know resolution and to assign calibration parameters
         # to camera
         self.charuco = charuco
@@ -49,7 +50,7 @@ class CharucoTracker(Tracker):
         self._last_mirrored: dict[int, bool] = {}
 
     @property
-    def name(self):
+    def name(self) -> str:
         return "CHARUCO"
 
     @property
@@ -99,7 +100,7 @@ class CharucoTracker(Tracker):
     def get_connected_points(self) -> set[tuple[int, int]]:
         return self.charuco.get_connected_points()
 
-    def find_corners_single_frame(self, gray_frame, mirror):
+    def find_corners_single_frame(self, gray_frame: np.ndarray, mirror: bool) -> tuple[np.ndarray, np.ndarray]:
         ids = np.array([], dtype=np.int32)
         img_loc = np.empty((0, 2), dtype=np.float64)
 
@@ -211,7 +212,7 @@ class CharucoTracker(Tracker):
         projected = cv2.perspectiveTransform(obj_loc[:, None, :], homography)[:, 0, :]
         return float(np.sqrt(np.mean(np.sum((projected - img_loc) ** 2, axis=1))))
 
-    def get_obj_loc(self, ids: np.ndarray, back_face: bool = False):
+    def get_obj_loc(self, ids: np.ndarray, back_face: bool = False) -> np.ndarray:
         """Objective position of charuco corners in a board frame of reference.
 
         ids are always front-face corner indices (0..n-1) — back-face
@@ -220,7 +221,7 @@ class CharucoTracker(Tracker):
         substrate extends toward +Z behind the printed front face.
         """
         if len(ids) > 0:
-            corners = np.array(self.board.getChessboardCorners()[ids, :])
+            corners = np.array(np.asarray(self.board.getChessboardCorners())[ids, :])
             # Ensure 3D coordinates (planar boards may return 2D)
             if corners.shape[1] == 2:
                 corners = np.column_stack([corners, np.zeros(len(ids))])

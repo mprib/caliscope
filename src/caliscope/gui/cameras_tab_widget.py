@@ -32,6 +32,8 @@ from caliscope.gui.widgets.folder_link import FolderLink
 from caliscope.gui.widgets.workspace_issue_label import WorkspaceIssueLabel
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QCloseEvent
+
     from caliscope.gui.presenters.intrinsic_calibration_presenter import (
         IntrinsicCalibrationPresenter,
     )
@@ -59,7 +61,7 @@ class CamerasTabWidget(QWidget):
     - All presenters cleaned up when tab is closed or workspace reloaded
     """
 
-    def __init__(self, coordinator: WorkspaceCoordinator):
+    def __init__(self, coordinator: WorkspaceCoordinator) -> None:
         super().__init__()
         self.coordinator = coordinator
 
@@ -338,7 +340,7 @@ class CamerasTabWidget(QWidget):
         self._widgets.clear()
         self._current_cam_id = None
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Defensive cleanup on normal close."""
         self.cleanup()
         super().closeEvent(event)

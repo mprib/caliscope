@@ -2,14 +2,21 @@
 # regarding the capture history and corner identification of
 # the charuco board
 import logging
+from collections.abc import Sequence
 from itertools import combinations
 
 import cv2
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
 
-def grid_history(frame, ids, img_locs, connected_corners):
+def grid_history(
+    frame: np.ndarray,
+    ids: np.ndarray | Sequence[int],
+    img_locs: np.ndarray | Sequence[Sequence[float]],
+    connected_corners: set[tuple[int, int]],
+) -> np.ndarray:
     """
     add the history of captured boards so that the user can see which ares of the camera FOV may not have data
     """

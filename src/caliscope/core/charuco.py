@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Sequence
 from itertools import combinations
 from pathlib import Path
 
@@ -89,18 +90,18 @@ class Charuco:
 
     def __init__(
         self,
-        columns,
-        rows,
-        board_height,
-        board_width,
-        dictionary="DICT_4X4_50",
-        units="inch",
-        aruco_scale=0.75,
-        square_size_override_cm=None,
-        inverted=False,
-        legacy_pattern=False,
-        thickness_cm=0.0,
-    ):  # after printing, measure actual and return to override
+        columns: int,
+        rows: int,
+        board_height: float,
+        board_width: float,
+        dictionary: str = "DICT_4X4_50",
+        units: str = "inch",
+        aruco_scale: float = 0.75,
+        square_size_override_cm: float | None = None,
+        inverted: bool = False,
+        legacy_pattern: bool = False,
+        thickness_cm: float = 0.0,
+    ) -> None:  # after printing, measure actual and return to override
         """
         Create board based on shape and dimensions
         square_size_override_cm: correct for the actual printed size of the board
@@ -176,7 +177,7 @@ class Charuco:
         )
 
     @property
-    def board_height_cm(self):
+    def board_height_cm(self) -> float:
         """Internal calculations will always use mm for consistency"""
         if self.units == "inch":
             return self.board_height / INCHES_PER_CM
@@ -184,21 +185,21 @@ class Charuco:
             return self.board_height
 
     @property
-    def board_width_cm(self):
+    def board_width_cm(self) -> float:
         """Internal calculations will always use mm for consistency"""
         if self.units == "inch":
             return self.board_width / INCHES_PER_CM
         else:
             return self.board_width
 
-    def board_height_scaled(self, pixmap_scale):
+    def board_height_scaled(self, pixmap_scale: float) -> int:
         if self.board_height_cm > self.board_width_cm:
             scaled_height = int(pixmap_scale)
         else:
             scaled_height = int(pixmap_scale * (self.board_height_cm / self.board_width_cm))
         return scaled_height
 
-    def board_width_scaled(self, pixmap_scale):
+    def board_width_scaled(self, pixmap_scale: float) -> int:
         if self.board_height_cm > self.board_width_cm:
             scaled_width = int(pixmap_scale * (self.board_width_cm / self.board_height_cm))
         else:
@@ -207,13 +208,13 @@ class Charuco:
         return scaled_width
 
     @property
-    def dictionary_object(self):
+    def dictionary_object(self) -> cv2.aruco.Dictionary:
         # grab the dictionary from the reference info at the foot of the module
         dictionary_integer = ARUCO_DICTIONARIES[self.dictionary]
         return cv2.aruco.getPredefinedDictionary(dictionary_integer)
 
     @property
-    def board(self):
+    def board(self) -> cv2.aruco.CharucoBoard:
         if self.square_size_override_cm:
             square_length = self.square_size_override_cm / 100  # note: in cm within GUI
         else:
@@ -236,7 +237,7 @@ class Charuco:
         board.setLegacyPattern(self.legacy_pattern)
         return board
 
-    def board_img(self, pixmap_scale=1000):
+    def board_img(self, pixmap_scale: float = 1000) -> np.ndarray:
         """Render the board as a cv2 image, retrying upward until generateImage succeeds.
 
         generateImage aborts on a quasi-periodic set of output sizes (an
@@ -323,7 +324,7 @@ class Charuco:
 
         return connected_corners
 
-    def get_object_corners(self, corner_ids):
+    def get_object_corners(self, corner_ids: np.ndarray | Sequence[int]) -> np.ndarray:
         """
         Given an array of corner IDs, provide an array of their relative
         position in a board frame of reference, originating from a corner position.
@@ -419,7 +420,7 @@ class Charuco:
         except Exception as e:
             raise PersistenceError(f"Failed to save Charuco to {path}: {e}") from e
 
-    def summary(self):
+    def summary(self) -> str:
         text = f"Columns: {self.columns}\n"
         text = text + f"Rows: {self.rows}\n"
         text = text + f"Board Size: {self.board_width} x {self.board_height} {self.units}\n"

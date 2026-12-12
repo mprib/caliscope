@@ -24,7 +24,7 @@ class SimilarityTransform:
     translation: NDArray[np.float64]
     scale: float
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate transform components after creation."""
         # Validate rotation shape and properties
         if self.rotation.shape != (3, 3):

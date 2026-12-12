@@ -33,7 +33,7 @@ class OverlayVideoWriter:
     still flushes the encoders and leaves decodable files.
     """
 
-    def __init__(self, destination_folder: Path, tracker: Tracker, fps: float, suffix: str | None = None):
+    def __init__(self, destination_folder: Path, tracker: Tracker, fps: float, suffix: str | None = None) -> None:
         self._destination_folder = destination_folder
         self._tracker = tracker
         self._rate = max(1, round(fps))  # PyAV wants a positive integer rate

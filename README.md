@@ -81,12 +81,12 @@ The scripting API runs the same calibration code as the app, and adds steps the 
 For example, after calibrating, you can level the rig from its own video:
 
 ```python
-from caliscope.api import CaptureVolume, estimate_vertical
+from caliscope.api import CaptureVolume, VerticalEstimate, estimate_vertical
 
-volume = CaptureVolume.load("capture_volume")
-videos = {0: "cam_0.mp4", 1: "cam_1.mp4", 2: "cam_2.mp4"}
+volume: CaptureVolume = CaptureVolume.load("capture_volume")
+videos: dict[int, str] = {0: "cam_0.mp4", 1: "cam_1.mp4", 2: "cam_2.mp4"}
 
-vertical = estimate_vertical(videos, volume.camera_array)
+vertical: VerticalEstimate = estimate_vertical(videos, volume.camera_array)
 volume = volume.oriented(up=vertical.up_per_cam)  # +Z now points up
 volume.save("capture_volume_level")
 ```

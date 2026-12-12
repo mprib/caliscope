@@ -28,7 +28,7 @@ class PlaybackViewModel:
         world_points: WorldPoints | None = None,
         wireframe_segments: list[WireframeSegment] | None = None,
         fps: int = 30,
-    ):
+    ) -> None:
         self.world_points = world_points
         self.camera_array = camera_array
         self.wireframe_segments = wireframe_segments or []

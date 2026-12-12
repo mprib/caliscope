@@ -24,10 +24,14 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
+
+if TYPE_CHECKING:
+    import onnxruntime as ort  # type: ignore[reportMissingImports]  # no type stubs
 
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.estimators.model_store import EstimatorModelSpec, ensure_model
@@ -131,7 +135,7 @@ def preprocess_frame(frame_bgr: NDArray) -> tuple[NDArray, float, float]:
     return image, scale_x, scale_y
 
 
-def _load_session(model_path: Path):
+def _load_session(model_path: Path) -> ort.InferenceSession:
     """Create an onnxruntime session, lazily importing onnxruntime."""
     try:
         import onnxruntime  # type: ignore[reportMissingImports]  # noqa: F401  # no type stubs
@@ -149,11 +153,11 @@ def _load_session(model_path: Path):
     return create_inference_session(model_path)
 
 
-def _run_field_net(session, image: NDArray, input_name: str) -> tuple[NDArray, ...]:
+def _run_field_net(session: ort.InferenceSession, image: NDArray, input_name: str) -> tuple[NDArray, ...]:
     """Run the field net; return the four fields in FIELD_NAMES order."""
     outputs = session.run(None, {input_name: image})
     by_name = {out.name: value for out, value in zip(session.get_outputs(), outputs)}
-    return tuple(by_name[name] for name in FIELD_NAMES)
+    return tuple(cast(NDArray, by_name[name]) for name in FIELD_NAMES)
 
 
 def _angle_deg(vec_a: NDArray, vec_b: NDArray) -> float:
@@ -163,7 +167,7 @@ def _angle_deg(vec_a: NDArray, vec_b: NDArray) -> float:
 
 
 def _up_vectors_for_camera(
-    session,
+    session: ort.InferenceSession,
     input_name: str,
     video_path: Path,
     cam_id: int,
@@ -214,7 +218,7 @@ def _up_vectors_for_camera(
 
 
 def _process_camera_vertical(
-    session,
+    session: ort.InferenceSession,
     input_name: str,
     cam_id: int,
     video: Path,

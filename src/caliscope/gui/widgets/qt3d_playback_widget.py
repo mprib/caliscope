@@ -104,7 +104,7 @@ class Qt3DPlaybackWidget(QWidget):
         camera_size_multiplier: float = 1.0,
         grid_size_multiplier: float = 1.0,
         sphere_size_multiplier: float = 1.0,
-    ):
+    ) -> None:
         super().__init__(parent)
 
         self.view_model = view_model

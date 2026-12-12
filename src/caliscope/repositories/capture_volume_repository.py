@@ -37,7 +37,7 @@ class CaptureVolumeRepository:
     stale state. It delegates all format-specific I/O to the persistence layer.
     """
 
-    def __init__(self, base_path: Path):
+    def __init__(self, base_path: Path) -> None:
         """
         Initialize repository for a specific capture volume directory.
 

@@ -91,7 +91,7 @@ class CameraData:
         )
 
     @property
-    def transformation(self):
+    def transformation(self) -> np.ndarray:
         """
         Rotation and translation combined
         """
@@ -102,17 +102,17 @@ class CameraData:
         return t
 
     @transformation.setter
-    def transformation(self, t: np.ndarray):
+    def transformation(self, t: np.ndarray) -> None:
         self.rotation = t[0:3, 0:3]
         self.translation = t[0:3, 3]
         logger.info(f"Rotation and Translation being updated to {self.rotation} and {self.translation}")
 
     @property
-    def normalized_projection_matrix(self):
+    def normalized_projection_matrix(self) -> np.ndarray:
         assert self.matrix is not None and self.transformation is not None
         return self.transformation[0:3, :]
 
-    def extrinsics_to_vector(self):
+    def extrinsics_to_vector(self) -> np.ndarray:
         """
         Converts camera parameters to a numpy vector for use with bundle adjustment.
         """
@@ -123,7 +123,7 @@ class CameraData:
 
         return cam_param
 
-    def extrinsics_from_vector(self, row):
+    def extrinsics_from_vector(self, row: np.ndarray) -> None:
         """
         Takes a vector in the same format that is output of `extrinsics_to_vector` and updates the camera
         """
@@ -208,7 +208,7 @@ class CameraData:
 
         return cv2.remap(frame, self._remap_cache["map1"], self._remap_cache["map2"], cv2.INTER_LINEAR)
 
-    def erase_calibration_data(self):
+    def erase_calibration_data(self) -> None:
         self.error = None
         self.matrix = None
         self.distortions = None

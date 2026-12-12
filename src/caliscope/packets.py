@@ -70,7 +70,7 @@ class TrackedFrame:
     draw_instructions: Callable | None = None
     pixel_format: PixelFormat = PixelFormat.BGR
 
-    def to_tidy_table(self, sync_index) -> dict | None:
+    def to_tidy_table(self, sync_index: int) -> dict | None:
         """
         Returns a dictionary of lists where each list is as long as the
         number of points identified on the frame;

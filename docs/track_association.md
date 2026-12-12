@@ -24,7 +24,11 @@ from pathlib import Path
 
 from caliscope import MODELS_DIR
 from caliscope.api import (
+    BoxTracks,
     CameraArray,
+    ImagePoints,
+    ReidentificationEmbeddings,
+    TrackAssociations,
     associate_tracks,
     extract_reidentification_embeddings,
     sample_keyframe_boxes,
@@ -36,26 +40,30 @@ from caliscope.trackers.model_download import download_and_extract_model
 from caliscope.trackers.onnx_tracker import OnnxTracker
 from caliscope.trackers.reidentification_encoder import ReidentificationEncoder
 
-VIDEOS = {
+VIDEOS: dict[int, Path] = {
     0: Path("recording/cam_0.mp4"),
     1: Path("recording/cam_1.mp4"),
     2: Path("recording/cam_2.mp4"),
 }
-cameras = CameraArray.from_toml("capture_volume/camera_array.toml")  # intrinsics and extrinsics
+cameras: CameraArray = CameraArray.from_toml("capture_volume/camera_array.toml")  # intrinsics and extrinsics
 EDGE_MARGIN_PX = 24
 
 # Load the three models, downloading any that are missing.
 card_dir = Path(str(files("caliscope.trackers.model_cards")))
-pose_card = ModelCard.from_toml(card_dir / "rtmpose_l_halpe26.toml", models_dir=MODELS_DIR)
-encoder_card = ReidentificationCard.from_toml(card_dir / "osnet_ain_x1_0_msmt17.toml", models_dir=MODELS_DIR)
+pose_card: ModelCard = ModelCard.from_toml(card_dir / "rtmpose_l_halpe26.toml", models_dir=MODELS_DIR)
+encoder_card: ReidentificationCard = ReidentificationCard.from_toml(
+    card_dir / "osnet_ain_x1_0_msmt17.toml", models_dir=MODELS_DIR
+)
 for card in (pose_card, pose_card.detector, encoder_card):
     if not card.onnx_exists:
         download_and_extract_model(card, MODELS_DIR)
-tracker = OnnxTracker(pose_card)
-encoder = ReidentificationEncoder(encoder_card)
+tracker: OnnxTracker = OnnxTracker(pose_card)
+encoder: ReidentificationEncoder = ReidentificationEncoder(encoder_card)
 
 # 1. Track every box and estimate its keypoints in one pass over the videos.
-timestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+timestamps: SynchronizedTimestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+boxes: BoxTracks
+points: ImagePoints
 boxes, points = track_objects_and_keypoints(
     VIDEOS,
     tracker.detector,
@@ -66,19 +74,19 @@ boxes, points = track_objects_and_keypoints(
 )
 
 # 2. Select sampled keypoints in memory and extract re-identification embeddings near keyframes.
-sampled = boxes.sample_for_association()
-sample_points = points.filter_to_boxes(sampled)
-reid_boxes = sample_keyframe_boxes(VIDEOS, boxes)
-embeddings = extract_reidentification_embeddings(VIDEOS, encoder, reid_boxes)
+sampled: BoxTracks = boxes.sample_for_association()
+sample_points: ImagePoints = points.filter_to_boxes(sampled)
+reid_boxes: BoxTracks = sample_keyframe_boxes(VIDEOS, boxes)
+embeddings: ReidentificationEmbeddings = extract_reidentification_embeddings(VIDEOS, encoder, reid_boxes)
 
 # 3. Decide which tracks are the same person.
-associations = associate_tracks(sample_points, cameras, boxes, embeddings)
+associations: TrackAssociations = associate_tracks(sample_points, cameras, boxes, embeddings)
 print(associations.linked)
 print(associations.unresolved)
 
 # 4. Keep and relabel keypoints for every linked person in memory.
-linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=EDGE_MARGIN_PX)
-linked_points = points.filter_to_boxes(linked_boxes)
+linked_boxes: BoxTracks = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=EDGE_MARGIN_PX)
+linked_points: ImagePoints = points.filter_to_boxes(linked_boxes)
 ```
 
 Association uses `sample_points` to decide cross-camera links.

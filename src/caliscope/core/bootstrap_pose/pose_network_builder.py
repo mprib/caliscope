@@ -45,7 +45,7 @@ class PoseNetworkBuilder:
         network.apply_to(camera_array)
     """
 
-    def __init__(self, camera_array: CameraArray, image_points: ImagePoints):
+    def __init__(self, camera_array: CameraArray, image_points: ImagePoints) -> None:
         """
         Initialize the builder.
 

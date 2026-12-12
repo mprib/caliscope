@@ -24,22 +24,28 @@ The recording must include varied board positions and tilts in every camera as w
 ```python
 from pathlib import Path
 from caliscope.api import (
+    CalibrationRun,
+    CameraArray,
     CameraDistance,
+    CaptureVolume,
     Charuco,
     CharucoTracker,
-    CameraArray,
-    CaptureVolume,
     ConstraintSet,
+    ImagePoints,
+    IntrinsicCalibrationOutput,
+    Stature,
+    VerticalEstimate,
+    WorldPoints,
+    calibrate_extrinsics,
+    calibrate_intrinsics,
+    estimate_vertical,
     extract_image_points,
     extract_image_points_multicam,
-    calibrate_intrinsics,
-    calibrate_extrinsics,
-    estimate_vertical,
 )
 from caliscope.reporting import (
-    print_intrinsic_report,
-    print_extrinsic_report,
     print_camera_pair_coverage,
+    print_extrinsic_report,
+    print_intrinsic_report,
 )
 ```
 
@@ -51,8 +57,8 @@ from caliscope.reporting import (
 Create a Charuco board matching the physical board you recorded:
 
 ```python
-charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0)
-tracker = CharucoTracker(charuco)
+charuco: Charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0)
+tracker: CharucoTracker = CharucoTracker(charuco)
 ```
 
 `square_size_cm` sets the scale of all calibrated coordinates.
@@ -62,7 +68,7 @@ Measure your printed board and use the actual size.
 For a two-sided board on a real substrate, pass the measured `thickness_cm` so back-face detections are modeled at their true depth. See [Two-Sided Boards and Thickness](calibration_targets.md#two-sided-boards-and-thickness) for mounting and coverage requirements:
 
 ```python
-charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0, thickness_cm=0.6)
+charuco: Charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0, thickness_cm=0.6)
 ```
 
 ### Printing the board
@@ -75,7 +81,7 @@ A board built by `from_squares` and the same board configured in the GUI produce
 Use the full constructor when you want a printable board sized to your paper:
 
 ```python
-charuco = Charuco(
+charuco: Charuco = Charuco(
     columns=4,
     rows=5,
     board_width=8.5,
@@ -94,13 +100,13 @@ The mirror image is the back face of a two-sided board.
 ## Step 2: Build a camera array from video metadata
 
 ```python
-intrinsic_videos = {
+intrinsic_videos: dict[int, Path] = {
     0: Path("intrinsic/cam_0.mp4"),
     1: Path("intrinsic/cam_1.mp4"),
     2: Path("intrinsic/cam_2.mp4"),
     3: Path("intrinsic/cam_3.mp4"),
 }
-cameras = CameraArray.from_video_metadata(intrinsic_videos)
+cameras: CameraArray = CameraArray.from_video_metadata(intrinsic_videos)
 ```
 
 This reads resolution and frame rate from each video and creates uncalibrated `CameraData` entries.
@@ -112,8 +118,8 @@ For each camera, extract charuco corners from the intrinsic video, then solve fo
 
 ```python
 for cam_id, video in intrinsic_videos.items():
-    points = extract_image_points(video, cam_id, tracker, frame_step=5)
-    cal = calibrate_intrinsics(points, cameras[cam_id])
+    points: ImagePoints = extract_image_points(video, cam_id, tracker, frame_step=5)
+    cal: IntrinsicCalibrationOutput = calibrate_intrinsics(points, cameras[cam_id])
     cameras[cam_id] = cal.camera
 
     print_intrinsic_report(cal)
@@ -143,13 +149,13 @@ To save intrinsics-only cameras for [pose-based calibration](pose_based_calibrat
 ## Step 4: Extract time-aligned points for extrinsic calibration
 
 ```python
-extrinsic_videos = {
+extrinsic_videos: dict[int, Path] = {
     0: Path("extrinsic/cam_0.mp4"),
     1: Path("extrinsic/cam_1.mp4"),
     2: Path("extrinsic/cam_2.mp4"),
     3: Path("extrinsic/cam_3.mp4"),
 }
-ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
+ext_points: ImagePoints = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
 ```
 
 The function uses up to one worker per camera, limited by available CPUs and capped at eight workers.
@@ -192,9 +198,9 @@ This prints a lower-triangle grid of shared observation counts and flags structu
 `calibrate_extrinsics` runs the same pipeline as the GUI's Calibrate button: bootstrap camera poses from pairwise PnP, robust bundle adjustment, outlier filtering, and a final re-optimization.
 
 ```python
-constraints = ConstraintSet.from_charuco(charuco)
-run = calibrate_extrinsics(ext_points, cameras, constraints)
-volume = run.capture_volume
+constraints: ConstraintSet = ConstraintSet.from_charuco(charuco)
+run: CalibrationRun = calibrate_extrinsics(ext_points, cameras, constraints)
+volume: CaptureVolume = run.capture_volume
 ```
 
 The constraints feed the board's known corner geometry into bundle adjustment as rigidity information, which stabilizes the solution and locks world scale.
@@ -229,7 +235,7 @@ Check `intrinsic_refinement_skipped` when you expected refinement: a `True` here
 The one-call pipeline is built from pieces you can also drive yourself:
 
 ```python
-volume = CaptureVolume.bootstrap(ext_points, cameras, constraints=constraints)
+volume: CaptureVolume = CaptureVolume.bootstrap(ext_points, cameras, constraints=constraints)
 volume = volume.optimize(strict=False)
 volume = volume.filter_by_percentile_error(2.5)
 volume = volume.optimize(strict=False)
@@ -283,7 +289,7 @@ A pose-based calibration has no board to align to, so the orientation comes from
 Estimate the vertical direction from the extrinsic calibration videos before you orient the volume:
 
 ```python
-vertical = estimate_vertical(extrinsic_videos, cameras)
+vertical: VerticalEstimate = estimate_vertical(extrinsic_videos, cameras)
 volume = volume.oriented(up=vertical.up_per_cam)  # +Z becomes vertical
 volume = volume.scaled(CameraDistance(cam_a=0, cam_b=3, meters=4.2))
 volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.02)
@@ -316,7 +322,7 @@ from caliscope import MODELS_DIR
 from caliscope.trackers.model_card import ModelCard
 
 card_path = Path(str(files("caliscope.trackers.model_cards"))) / "rtmpose_l_halpe26.toml"
-card = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
+card: ModelCard = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
 volume = volume.scaled(card.stature_cue(meters=1.78))
 ```
 
@@ -330,7 +336,7 @@ To measure another object or set the uncertainty, replace fields on the cue or b
 ```python
 from dataclasses import replace
 
-cue = replace(card.stature_cue(meters=1.78), object_id=1, sigma_m=0.03)
+cue: Stature = replace(card.stature_cue(meters=1.78), object_id=1, sigma_m=0.03)
 volume = volume.scaled(cue)
 ```
 
@@ -391,8 +397,8 @@ This writes `camera_array.toml`, `image_points.csv`, and `world_points.csv` to t
 To reload later:
 
 ```python
-volume = CaptureVolume.load("capture_volume")
-cameras = CameraArray.from_toml("capture_volume/camera_array.toml")
+volume: CaptureVolume = CaptureVolume.load("capture_volume")
+cameras: CameraArray = CameraArray.from_toml("capture_volume/camera_array.toml")
 ```
 
 ### Aniposelib export
@@ -416,10 +422,12 @@ Its directory stays a self-contained snapshot of the calibration, not a mix of s
 For human recordings, you can select one person's box track before estimating keypoints:
 
 ```python
-from caliscope.api import BoxTracks, track_objects_and_keypoints
+from caliscope.api import BoxTracks, ImagePoints, track_objects_and_keypoints
 from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 
-timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {cam_id: 0 for cam_id in videos})
+timestamps: SynchronizedTimestamps = SynchronizedTimestamps.from_anchor_frames(videos, {cam_id: 0 for cam_id in videos})
+box_tracks: BoxTracks
+all_points: ImagePoints
 box_tracks, all_points = track_objects_and_keypoints(
     videos,
     pose_tracker.detector,
@@ -428,8 +436,8 @@ box_tracks, all_points = track_objects_and_keypoints(
     frame_step=4,
     min_confidence=pose_tracker.card.confidence_threshold,
 )
-subject_boxes = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
-image_points = all_points.filter_to_boxes(subject_boxes)
+subject_boxes: BoxTracks = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
+image_points: ImagePoints = all_points.filter_to_boxes(subject_boxes)
 ```
 
 `track_objects_and_keypoints` decodes each video once and returns boxes and keypoints for every track.
@@ -439,11 +447,11 @@ Before that step, every keypoint carries its track's negative (unlinked) `object
 To estimate keypoints only in selected boxes, run tracking first and reread the videos for keypoint inference:
 
 ```python
-from caliscope.api import estimate_keypoints, track_objects
+from caliscope.api import BoxTracks, ImagePoints, estimate_keypoints, track_objects
 
-box_tracks = track_objects(videos, pose_tracker.detector, timestamps=timestamps, frame_step=4)
-subject_boxes = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
-image_points = estimate_keypoints(
+box_tracks: BoxTracks = track_objects(videos, pose_tracker.detector, timestamps=timestamps, frame_step=4)
+subject_boxes: BoxTracks = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
+image_points: ImagePoints = estimate_keypoints(
     videos, pose_tracker, subject_boxes, min_confidence=pose_tracker.card.confidence_threshold
 )
 ```
@@ -474,7 +482,7 @@ To link several people across calibrated cameras, see [cross-camera track associ
 To reconstruct detected image points with known camera poses:
 
 ```python
-world_points = image_points.triangulate(cameras, min_views=3)
+world_points: WorldPoints = image_points.triangulate(cameras, min_views=3)
 world_points.to_csv("world_points.csv")
 ```
 
@@ -528,19 +536,21 @@ See [Skipping Intrinsic Calibration](extrinsic_calibration_reference.md#skipping
 from caliscope.api import (
     ArucoMarkerSet,
     ArucoTracker,
+    CalibrationRun,
     CameraArray,
     ConstraintSet,
+    ImagePoints,
     calibrate_extrinsics,
     extract_image_points_multicam,
 )
 
-cameras = CameraArray.from_video_metadata(extrinsic_videos)
-marker_set = ArucoMarkerSet.from_toml("calibration/targets/aruco_marker_set.toml")
-tracker = ArucoTracker(dictionary=marker_set.dictionary, marker_set=marker_set)
-constraints = ConstraintSet.from_marker_set(marker_set)
+cameras: CameraArray = CameraArray.from_video_metadata(extrinsic_videos)
+marker_set: ArucoMarkerSet = ArucoMarkerSet.from_toml("calibration/targets/aruco_marker_set.toml")
+tracker: ArucoTracker = ArucoTracker(dictionary=marker_set.dictionary, marker_set=marker_set)
+constraints: ConstraintSet = ConstraintSet.from_marker_set(marker_set)
 
-ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
-result = calibrate_extrinsics(ext_points, cameras, constraints)
+ext_points: ImagePoints = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
+result: CalibrationRun = calibrate_extrinsics(ext_points, cameras, constraints)
 ```
 Calibrate fisheye cameras intrinsically first, then run the same extrinsic pipeline.
 
@@ -552,19 +562,21 @@ The board must meet the symmetry condition in the warning below.
 
 ```python
 from caliscope.api import (
+    CalibrationRun,
     Chessboard,
     ChessboardTracker,
     ConstraintSet,
+    ImagePoints,
     calibrate_extrinsics,
     extract_image_points_multicam,
 )
 
-chessboard = Chessboard(rows=6, columns=9, square_size_cm=3.0)
-tracker = ChessboardTracker(chessboard)
-constraints = ConstraintSet.from_chessboard(chessboard)
+chessboard: Chessboard = Chessboard(rows=6, columns=9, square_size_cm=3.0)
+tracker: ChessboardTracker = ChessboardTracker(chessboard)
+constraints: ConstraintSet = ConstraintSet.from_chessboard(chessboard)
 
-ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
-run = calibrate_extrinsics(ext_points, cameras, constraints)
+ext_points: ImagePoints = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=3)
+run: CalibrationRun = calibrate_extrinsics(ext_points, cameras, constraints)
 ```
 
 `rows` and `columns` count internal corners, not squares.

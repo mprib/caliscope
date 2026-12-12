@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Slot
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QGroupBox,
@@ -50,7 +51,7 @@ class ReconstructionWidget(QWidget):
         self,
         presenter: ReconstructionPresenter,
         parent: QWidget | None = None,
-    ):
+    ) -> None:
         super().__init__(parent)
         self._presenter = presenter
         self._viz_widget: Qt3DPlaybackWidget | None = None
@@ -419,7 +420,7 @@ class ReconstructionWidget(QWidget):
         self._progress_bar.setValue(percent)
         self._progress_label.setText(message)
 
-    def _on_reconstruction_complete(self, output_path) -> None:
+    def _on_reconstruction_complete(self, output_path: Path) -> None:
         """Handle successful reconstruction - update visualization."""
         logger.info(f"Reconstruction complete: {output_path}")
         self._update_visualization(force=True)
@@ -561,7 +562,7 @@ class ReconstructionWidget(QWidget):
         if self._viz_widget is not None:
             self._viz_widget.stop_playback()
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Handle close event."""
         self.cleanup()
         super().closeEvent(event)

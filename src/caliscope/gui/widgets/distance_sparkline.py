@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from caliscope.core.scale_accuracy import VolumetricScaleReport
@@ -78,7 +78,7 @@ class DistanceSparkline(QWidget):
         self._position_data = {}
         self.update()
 
-    def paintEvent(self, event) -> None:  # noqa: ARG002
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: ARG002
         """Draw the sparkline chart."""
         tokens = current_tokens()
         painter = QPainter(self)
@@ -237,7 +237,7 @@ class DistanceSparkline(QWidget):
         margin = 4
         painter.drawText(margin, margin, self.width() - 2 * margin, 15, Qt.AlignmentFlag.AlignLeft, text)
 
-    def mouseMoveEvent(self, event) -> None:
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         """Show tooltip on hover."""
         if self._report is None or not self._position_data:
             return
@@ -253,7 +253,7 @@ class DistanceSparkline(QWidget):
         tooltip_text = f"frame {sync_index} · {pct:.2f}% · {mm:.1f} mm"
         QToolTip.showText(event.globalPos(), tooltip_text, self)
 
-    def mousePressEvent(self, event) -> None:
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         """Emit frame_clicked signal on click."""
         if not self._position_data:
             return

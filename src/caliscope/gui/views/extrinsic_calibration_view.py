@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -880,7 +881,7 @@ class ExtrinsicCalibrationView(QWidget):
             self._viz_widget = None
         logger.info("ExtrinsicCalibrationView cleaned up")
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Handle close event."""
         self.cleanup()
         super().closeEvent(event)

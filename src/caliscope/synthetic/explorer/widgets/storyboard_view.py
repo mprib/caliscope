@@ -17,6 +17,8 @@ from caliscope.gui.view_models.playback_view_model import PlaybackViewModel
 from caliscope.gui.widgets.qt3d_playback_widget import Qt3DPlaybackWidget
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QCloseEvent
+
     from caliscope.synthetic.explorer.presenter import PipelineResult
     from caliscope.synthetic.synthetic_scene import SyntheticScene
 
@@ -253,7 +255,7 @@ class StoryboardView(QWidget):
 
         self._view_models = {k: None for k in self._view_models}
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Handle close event - defensive cleanup."""
         self.cleanup()
         super().closeEvent(event)

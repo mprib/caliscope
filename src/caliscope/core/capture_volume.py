@@ -94,14 +94,14 @@ class CaptureVolume:
         """Optimization result metadata, or None if not from optimize() call."""
         return self._optimization_status
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Compute mapping and validate geometry."""
         img_to_obj_map = self._compute_img_to_obj_map()
         img_to_obj_map.setflags(write=False)
         object.__setattr__(self, "img_to_obj_map", img_to_obj_map)
         self._validate_geometry()
 
-    def _validate_geometry(self):
+    def _validate_geometry(self) -> None:
         """Ensure data counts make geometric sense."""
         n_img = self.image_points.n_rows
         n_world = self.world_points.n_rows

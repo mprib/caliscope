@@ -1,6 +1,7 @@
 import logging
 import logging.handlers
 import sys
+from types import TracebackType
 
 from caliscope import LOG_FILE_PATH, LOG_DIR
 
@@ -10,18 +11,20 @@ class StderrLogger:
     A file-like object that redirects writes to a logger.
     """
 
-    def __init__(self, logger_name="stderr"):
+    def __init__(self, logger_name: str = "stderr") -> None:
         self.logger = logging.getLogger(logger_name)
 
-    def write(self, message):
+    def write(self, message: str) -> None:
         if message.strip():
             self.logger.error(message.strip())
 
-    def flush(self):
+    def flush(self) -> None:
         pass
 
 
-def handle_exception(exc_type, exc_value, exc_traceback):
+def handle_exception(
+    exc_type: type[BaseException], exc_value: BaseException, exc_traceback: TracebackType | None
+) -> None:
     """
     Global exception hook to log unhandled exceptions.
     """
@@ -31,7 +34,7 @@ def handle_exception(exc_type, exc_value, exc_traceback):
     logging.critical("Unhandled exception", exc_info=(exc_type, exc_value, exc_traceback))
 
 
-def setup_logging():
+def setup_logging() -> None:
     """
     Configures the root logger for the entire application.
     """

@@ -13,7 +13,7 @@ from typing import Literal
 import cv2
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
-from caliscope.task_manager import TaskHandle, TaskManager
+from caliscope.task_manager import CancellationToken, TaskHandle, TaskManager
 
 from caliscope.core.charuco import Charuco
 from caliscope.core.chessboard import Chessboard
@@ -295,7 +295,7 @@ class WorkspaceCoordinator(QObject):
     camera_rotation_changed = Signal(int, int)  # (cam_id, rotation_count)
     workspace_loaded = Signal()  # Emitted on GUI thread after load_workspace state is applied
 
-    def __init__(self, workspace_dir: Path):
+    def __init__(self, workspace_dir: Path) -> None:
         super().__init__()
         self.workspace = normalize_workspace_dir(workspace_dir)
 
@@ -487,7 +487,7 @@ class WorkspaceCoordinator(QObject):
         """
         return self.capture_volume_repository.camera_array_path.exists()
 
-    def _initialize_project_files(self):
+    def _initialize_project_files(self) -> None:
         """Create default project files if they don't exist."""
         logger.info("Checking for existing project files...")
 
@@ -522,7 +522,7 @@ class WorkspaceCoordinator(QObject):
             TaskHandle for connecting completion callbacks.
         """
 
-        def worker(token, _handle) -> _WorkspaceLoadResult | None:
+        def worker(token: CancellationToken, _handle: TaskHandle) -> _WorkspaceLoadResult | None:
             if token.is_cancelled:
                 return None
 
@@ -769,7 +769,9 @@ class WorkspaceCoordinator(QObject):
 
         existing_snapshot = dict(self.camera_array.cameras)
 
-        def worker(_token, _handle) -> tuple[dict[int, tuple[int, int]], dict[int, tuple[WorkspaceIssue, ...]]]:
+        def worker(
+            _token: CancellationToken, _handle: TaskHandle
+        ) -> tuple[dict[int, tuple[int, int]], dict[int, tuple[WorkspaceIssue, ...]]]:
             return self._probe_camera_resolutions(all_cam_ids, existing_snapshot)
 
         handle = self.task_manager.submit(worker, name="Discover cameras", auto_start=False)
@@ -922,7 +924,7 @@ class WorkspaceCoordinator(QObject):
 
         return loaded, persisted_cameras, issues_by_cam, intrinsic_reports
 
-    def load_camera_array(self):
+    def load_camera_array(self) -> None:
         """Load camera array from persistence, discover new extrinsic cameras, and validate resolutions.
 
         Follows Command-Query Separation: loading never writes uncalibrated camera
@@ -1246,7 +1248,7 @@ class WorkspaceCoordinator(QObject):
         """Submit a single background save task for the given CaptureVolume."""
         capture_volume_to_save = capture_volume
 
-        def worker(_token, _handle):
+        def worker(_token: CancellationToken, _handle: TaskHandle) -> None:
             self._persist_capture_volume_files(capture_volume_to_save)
 
         handle = self.task_manager.submit(worker, name="save_capture_volume", auto_start=False)

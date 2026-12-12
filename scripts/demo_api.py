@@ -20,6 +20,8 @@ from caliscope.api import (
     CaptureVolume,
     Charuco,
     CharucoTracker,
+    ImagePoints,
+    IntrinsicCalibrationOutput,
     calibrate_intrinsics,
     extract_image_points,
     extract_image_points_multicam,
@@ -40,8 +42,8 @@ CAM_IDS = [0, 1, 2, 3, 4]
 
 # --- 1. Create Charuco board and save to TOML ---
 print("Step 1: Create Charuco board")
-charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=5.4)
-tracker = CharucoTracker(charuco)
+charuco: Charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=5.4)
+tracker: CharucoTracker = CharucoTracker(charuco)
 
 charuco_path = OUTPUT_DIR / "charuco.toml"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -49,14 +51,14 @@ charuco.to_toml(charuco_path)
 print(f"  Saved board definition to {charuco_path}")
 
 # Verify round-trip
-charuco_reloaded = Charuco.from_toml(charuco_path)
+charuco_reloaded: Charuco = Charuco.from_toml(charuco_path)
 cols, rows = charuco_reloaded.columns, charuco_reloaded.rows
 print(f"  Reloaded: {cols}x{rows}, square_size={charuco_reloaded.square_size_override_cm} cm")
 
 # --- 2. Build camera array from video metadata ---
 print("\nStep 2: Create CameraArray from video metadata")
-intrinsic_videos = {cam_id: INTRINSIC_DIR / f"cam_{cam_id}.mp4" for cam_id in CAM_IDS}
-cameras = CameraArray.from_video_metadata(intrinsic_videos)
+intrinsic_videos: dict[int, Path] = {cam_id: INTRINSIC_DIR / f"cam_{cam_id}.mp4" for cam_id in CAM_IDS}
+cameras: CameraArray = CameraArray.from_video_metadata(intrinsic_videos)
 for cam_id, cam in cameras.cameras.items():
     print(f"  cam {cam_id}: {cam.size[0]}x{cam.size[1]}")
 
@@ -64,23 +66,23 @@ for cam_id, cam in cameras.cameras.items():
 print("\nStep 3: Intrinsic calibration")
 for cam_id in CAM_IDS:
     print(f"\n  Extracting intrinsic points for cam {cam_id}...")
-    points = extract_image_points(
+    points: ImagePoints = extract_image_points(
         intrinsic_videos[cam_id],
         cam_id,
         tracker,
         frame_step=10,
     )
 
-    output = calibrate_intrinsics(points, cameras[cam_id])
+    output: IntrinsicCalibrationOutput = calibrate_intrinsics(points, cameras[cam_id])
     cameras[cam_id] = output.camera
 
     print_intrinsic_report(output)
 
 # --- 4. Extract time-aligned extrinsic points ---
 print("\nStep 4: Extract time-aligned points")
-extrinsic_videos = {cam_id: EXTRINSIC_DIR / f"cam_{cam_id}.mp4" for cam_id in CAM_IDS}
+extrinsic_videos: dict[int, Path] = {cam_id: EXTRINSIC_DIR / f"cam_{cam_id}.mp4" for cam_id in CAM_IDS}
 
-ext_points = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=10)
+ext_points: ImagePoints = extract_image_points_multicam(extrinsic_videos, tracker, frame_step=10)
 print(
     f"  {len(ext_points.df)} observations, "
     f"{ext_points.df['sync_index'].nunique()} frames, "
@@ -90,7 +92,7 @@ print_camera_pair_coverage(ext_points)
 
 # --- 5. Bootstrap + optimize ---
 print("\nStep 5: Bootstrap and optimize")
-volume = CaptureVolume.bootstrap(ext_points, cameras)
+volume: CaptureVolume = CaptureVolume.bootstrap(ext_points, cameras)
 
 volume = volume.optimize(strict=False)
 print(f"  Pass 1 RMSE: {volume.reprojection_report.overall_rmse:.3f} px")
@@ -122,8 +124,8 @@ volume.camera_array.to_aniposelib_toml(aniposelib_path)
 print(f"  Exported aniposelib camera array to {aniposelib_path}")
 
 # Verify round-trip
-volume_reloaded = CaptureVolume.load(OUTPUT_DIR)
-cameras_reloaded = CameraArray.from_toml(OUTPUT_DIR / "camera_array.toml")
+volume_reloaded: CaptureVolume = CaptureVolume.load(OUTPUT_DIR)
+cameras_reloaded: CameraArray = CameraArray.from_toml(OUTPUT_DIR / "camera_array.toml")
 print(f"  Reloaded: {len(cameras_reloaded.cameras)} cameras, {len(volume_reloaded.world_points.df)} world points")
 
 print("\nDone.")

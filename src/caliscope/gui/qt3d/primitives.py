@@ -186,7 +186,7 @@ class SphereCloud:
         color: QColor,
         parent: Qt3DCore.QEntity,
         sphere_radius: float = 0.012,
-    ):
+    ) -> None:
         self._parent_entity = Qt3DCore.QEntity(parent)
         self._entities: list[Qt3DCore.QEntity] = []
         self._transforms: list[Qt3DCore.QTransform] = []

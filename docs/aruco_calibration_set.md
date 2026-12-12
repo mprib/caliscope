@@ -189,12 +189,12 @@ The name encodes the grid and count: `DICT_4X4_100` is a 4x4-bit pattern with 10
 ## Scripting API
 
 ```python
-from caliscope.api import ArucoMarkerSet, ConstraintSet, calibrate_extrinsics
+from caliscope.api import ArucoMarkerSet, CalibrationRun, ConstraintSet, calibrate_extrinsics
 
-marker_set = ArucoMarkerSet.from_toml(toml_path)
-constraints = ConstraintSet.from_marker_set(marker_set)
+marker_set: ArucoMarkerSet = ArucoMarkerSet.from_toml(toml_path)
+constraints: ConstraintSet = ConstraintSet.from_marker_set(marker_set)
 
-result = calibrate_extrinsics(image_points, cameras, constraints)
+result: CalibrationRun = calibrate_extrinsics(image_points, cameras, constraints)
 result.capture_volume.save("capture_volume")
 ```
 

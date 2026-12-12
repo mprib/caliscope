@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 )
 
 from caliscope.gui.theme import ThemeTokens, current_tokens, get_theme_manager
+from caliscope.task_manager.cancellation import CancellationToken
+from caliscope.task_manager.task_handle import TaskHandle
 from caliscope.task_manager.task_manager import TaskManager
 from caliscope.trackers.model_card import ModelCard
 
@@ -250,7 +252,7 @@ class ModelDownloadDialog(QDialog):
         downloads = self._downloads
         models_dir = self._models_dir
 
-        def worker(token, handle):
+        def worker(token: CancellationToken, handle: TaskHandle) -> list[Path]:
             from caliscope.trackers.model_download import download_and_extract_model
 
             paths = []
@@ -307,7 +309,7 @@ class ModelDownloadDialog(QDialog):
 
         self._status_label.setText(message)
 
-    def _on_download_complete(self, result) -> None:
+    def _on_download_complete(self, result: list[Path]) -> None:
         """Transition to Phase 3a: Success."""
         # Hide download progress, show success message
         self._download_widget.hide()

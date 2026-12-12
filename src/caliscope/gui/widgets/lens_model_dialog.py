@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -29,6 +29,8 @@ from caliscope.cameras.camera_array import CameraData
 from caliscope.gui.lens_model_visualizer import LensModelVisualizer
 from caliscope.gui.theme import Style, apply_style
 from caliscope.recording.frame_source import FrameSource
+from caliscope.task_manager.cancellation import CancellationToken
+from caliscope.task_manager.task_handle import TaskHandle
 from caliscope.task_manager.task_manager import TaskManager
 
 logger = logging.getLogger(__name__)
@@ -172,7 +174,7 @@ class LensModelDialog(QDialog):
             self._cam_combo.setCurrentIndex(idx)
         self._update_images()
 
-    def resizeEvent(self, event) -> None:
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self._cam_combo.currentData() is not None:
             self._update_images()
@@ -222,7 +224,7 @@ class LensModelDialog(QDialog):
         self._frames_loading.add(cam_id)
         video_path = self._video_paths.get(cam_id)
 
-        def worker(_token, _handle) -> tuple[int, NDArray | None]:
+        def worker(_token: CancellationToken, _handle: TaskHandle) -> tuple[int, NDArray | None]:
             return cam_id, _grab_first_frame(video_path, cam_id)
 
         handle = self._task_manager.submit(worker, name=f"Lens model frame cam_id {cam_id}", auto_start=False)

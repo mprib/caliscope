@@ -19,7 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 
 from caliscope.cameras.camera_array import CameraArray
-from caliscope.core.process_synchronized_recording import process_synchronized_recording
+from caliscope.core.process_synchronized_recording import FrameData, process_synchronized_recording
 from caliscope.core.workflow_status import WorkspaceIssue
 from caliscope.core.workspace_paths import VideoSet
 from caliscope.gui.geometry.wireframe import WireframeSegment, wireframe_segments_from_view
@@ -31,6 +31,7 @@ from caliscope.recording.recording_validation import (
 )
 from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.repositories.project_settings_repository import ProjectSettingsRepository
+from caliscope.task_manager.cancellation import CancellationToken
 from caliscope.task_manager.task_handle import TaskHandle
 from caliscope.task_manager.task_manager import TaskManager
 from caliscope.task_manager.task_state import TaskState
@@ -494,7 +495,7 @@ class ReconstructionPresenter(QObject):
     def _start_dimension_request(self, request: _DimensionCheckRequest) -> None:
         """Submit one dimensions worker and retain ownership until its terminal signal."""
 
-        def worker(_token, _handle):
+        def worker(_token: CancellationToken, _handle: TaskHandle) -> RecordingDimensionAssessment:
             return check_recording_dimensions(request.video_set.videos, request.expected_sizes)
 
         handle = self._task_manager.submit(worker, name="recording-dimension-check", auto_start=False)
@@ -757,7 +758,7 @@ class ReconstructionPresenter(QObject):
         save_overlay = bool(self._project_settings and self._project_settings.get_save_tracked_points_video())
         save_xy = bool(self._project_settings and self._project_settings.get_save_xy_points())
 
-        def worker(token, handle):
+        def worker(token: CancellationToken, handle: TaskHandle) -> Path | None:
             recorder = (
                 OverlayVideoWriter(tracker_dir, tracker, synced_timestamps.mean_fps, suffix=tracker_name)
                 if save_overlay
@@ -774,7 +775,7 @@ class ReconstructionPresenter(QObject):
                     raw = int((done / total) * 100) if total else 0
                     handle.report_progress(pct, f"Stage 1: {raw}% - Detecting 2D landmarks")
 
-            def on_frame_data(sync_index, frame_data) -> None:
+            def on_frame_data(sync_index: int, frame_data: dict[int, FrameData]) -> None:
                 if recorder is not None:
                     recorder.on_frame_data(sync_index, frame_data)
 

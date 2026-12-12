@@ -34,7 +34,7 @@ class CameraListWidget(QListWidget):
         self,
         camera_array: CameraArray,
         visible_cam_ids: Collection[int] | None = None,
-    ):
+    ) -> None:
         super().__init__()
         self._camera_array = camera_array
         self._visible_cam_ids = set(visible_cam_ids) if visible_cam_ids is not None else None

@@ -3,25 +3,31 @@
 Quick start (pre-calibrated cameras):
 
     from caliscope.api import (
-        CameraArray, CaptureVolume, Charuco, CharucoTracker,
-        extract_image_points, extract_image_points_multicam,
+        CalibrationRun,
+        CameraArray,
+        CaptureVolume,
+        Charuco,
+        CharucoTracker,
+        ImagePoints,
+        extract_image_points,
+        extract_image_points_multicam,
     )
 
-    charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0)
-    cameras = CameraArray.from_toml("camera_array.toml")
+    charuco: Charuco = Charuco.from_squares(columns=4, rows=5, square_size_cm=3.0)
+    cameras: CameraArray = CameraArray.from_toml("camera_array.toml")
 
     # Progress bars are shown automatically by default.
-    points = extract_image_points("extrinsic/cam_0.mp4", 0, CharucoTracker(charuco))
+    points: ImagePoints = extract_image_points("extrinsic/cam_0.mp4", 0, CharucoTracker(charuco))
     # Or for synchronized multi-camera extraction:
-    videos = {0: "extrinsic/cam_0.mp4", 1: "extrinsic/cam_1.mp4"}
+    videos: dict[int, str] = {0: "extrinsic/cam_0.mp4", 1: "extrinsic/cam_1.mp4"}
     points = extract_image_points_multicam(videos, CharucoTracker(charuco))
-    volume = CaptureVolume.bootstrap(points, cameras).optimize()
+    volume: CaptureVolume = CaptureVolume.bootstrap(points, cameras).optimize()
     volume.save("capture_volume")
 
 Or use the one-call extrinsic calibration pipeline (synthesizes blind
 intrinsics for uncalibrated cameras, runs joint BA with intrinsic recovery):
 
-    run = calibrate_extrinsics(points, cameras, constraints)
+    run: CalibrationRun = calibrate_extrinsics(points, cameras, constraints)
     run.capture_volume.save("capture_volume")
 
 Pass ``progress=None`` to any extraction function to suppress progress output.
@@ -70,7 +76,7 @@ from caliscope.estimators.vertical import (
     VerticalEstimate,
     estimate_vertical as _core_estimate_vertical,
 )
-from caliscope.core.point_data import ImagePoints
+from caliscope.core.point_data import ImagePoints, WorldPoints
 from caliscope.core.reidentification_embeddings import ReidentificationEmbeddings
 from caliscope.core.scale_cues import CameraDistance, DepthObservation, SegmentLength, Stature
 from caliscope.core.track_association import TrackAssociations, associate_tracks
@@ -128,6 +134,7 @@ __all__ = [
     "CameraData",
     "CameraArray",
     "ImagePoints",
+    "WorldPoints",
     "BoxTracks",
     "TrackAssociations",
     "ReidentificationEmbeddings",

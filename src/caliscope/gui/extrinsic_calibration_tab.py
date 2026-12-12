@@ -19,6 +19,8 @@ from caliscope.gui.views.extrinsic_calibration_view import ExtrinsicCalibrationV
 from caliscope.gui.widgets.folder_link import FolderLink
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QCloseEvent
+
     from caliscope.workspace_coordinator import WorkspaceCoordinator
 
 logger = logging.getLogger(__name__)
@@ -117,7 +119,7 @@ class ExtrinsicCalibrationTab(QWidget):
             self._presenter.cleanup()
             self._presenter = None
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Defensive cleanup on normal close."""
         self.cleanup()
         super().closeEvent(event)

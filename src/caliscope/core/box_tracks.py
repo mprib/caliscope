@@ -70,7 +70,7 @@ def _bit_reversed_priorities(moments: list[int]) -> dict[int, int]:
 class BoxTracks:
     """An immutable table of tracked detection boxes in original image pixels."""
 
-    def __init__(self, df: pd.DataFrame):
+    def __init__(self, df: pd.DataFrame) -> None:
         self._df = _validate_dataframe(df.copy(), BOX_TRACK_COLUMNS, "BoxTracks")
         self._validate_geometry()
 

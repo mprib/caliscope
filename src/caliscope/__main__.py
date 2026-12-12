@@ -5,6 +5,10 @@ import getpass
 import os
 import sys
 import tempfile
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import argparse
 
 # Write faulthandler trace to a per-user file that survives a segfault
 # (pipe buffers don't flush on SIGSEGV). Tolerate read-only or shared-dir failures.
@@ -20,7 +24,7 @@ except OSError:
 from caliscope import MODELS_DIR  # noqa: E402
 
 
-def _build_parser():
+def _build_parser() -> argparse.ArgumentParser:
     import argparse
 
     parser = argparse.ArgumentParser(
@@ -33,7 +37,7 @@ def _build_parser():
     return parser
 
 
-def CLI_parser():
+def CLI_parser() -> None:
     if sys.argv[1:2] == ["demo"]:
         from caliscope.demo.pose2sim import main as run_demo
 

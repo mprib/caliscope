@@ -17,6 +17,8 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from caliscope.gui.views.reconstruction_widget import ReconstructionWidget
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QCloseEvent
+
     from caliscope.workspace_coordinator import WorkspaceCoordinator
 
 logger = logging.getLogger(__name__)
@@ -32,7 +34,7 @@ class ReconstructionTab(QWidget):
         self,
         coordinator: WorkspaceCoordinator,
         parent: QWidget | None = None,
-    ):
+    ) -> None:
         super().__init__(parent)
         self._coordinator = coordinator
         self._cleaned_up = False
@@ -95,7 +97,7 @@ class ReconstructionTab(QWidget):
         self._presenter.cleanup()
         logger.info("ReconstructionTab cleaned up")
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Defensive cleanup if explicit cleanup wasn't called."""
         self.cleanup()
         super().closeEvent(event)

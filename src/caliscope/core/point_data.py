@@ -371,7 +371,7 @@ class ImagePoints:
         """Number of image point rows without copying the DataFrame."""
         return len(self._df)
 
-    def __init__(self, df: pd.DataFrame):
+    def __init__(self, df: pd.DataFrame) -> None:
         # Ensure optional columns exist even if not in source data
         df = df.copy()  # Don't modify the original DataFrame
         for col in ["obj_loc_x", "obj_loc_y", "obj_loc_z", "frame_time"]:
@@ -702,7 +702,7 @@ class WorldPoints:
     min_index: int | None = None
     max_index: int | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         # Validate schema
         validated = _validate_dataframe(self._df.copy(), WORLD_POINT_COLUMNS, "WorldPoints")
         object.__setattr__(self, "_df", validated)

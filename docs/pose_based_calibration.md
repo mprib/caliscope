@@ -88,7 +88,12 @@ from pathlib import Path
 
 from caliscope import MODELS_DIR
 from caliscope.api import (
+    BoxTracks,
+    CalibrationRun,
     CameraArray,
+    CaptureVolume,
+    ImagePoints,
+    VerticalEstimate,
     calibrate_extrinsics,
     estimate_vertical,
     track_objects_and_keypoints,
@@ -101,7 +106,7 @@ from caliscope.trackers.onnx_tracker import OnnxTracker
 
 # Change these paths, camera IDs, and stature to match your recording.
 CAMERA_ARRAY_TOML = Path("intrinsics/camera_array.toml")
-VIDEOS = {
+VIDEOS: dict[int, Path] = {
     0: Path("pose_based_calibration/cam_0.mp4"),
     1: Path("pose_based_calibration/cam_1.mp4"),
     2: Path("pose_based_calibration/cam_2.mp4"),
@@ -111,17 +116,19 @@ OUTPUT_DIR = Path("pose_based_capture_volume")
 
 # Load the packaged RTMPose-l Halpe26 card without starting the GUI.
 card_path = Path(str(files("caliscope.trackers.model_cards"))) / "rtmpose_l_halpe26.toml"
-card = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
+card: ModelCard = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
 if not card.onnx_exists:
     download_and_extract_model(card, MODELS_DIR)
 if not card.detector.onnx_exists:
     download_and_extract_model(card.detector, MODELS_DIR)
-tracker = OnnxTracker(card)
+tracker: OnnxTracker = OnnxTracker(card)
 
 # Detect, track, and estimate keypoints in one pass over the videos.
 # Drop border-clipped boxes (24 px default), keep the primary person, and select their keypoints in memory.
-cameras = CameraArray.from_toml(CAMERA_ARRAY_TOML)
-timestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+cameras: CameraArray = CameraArray.from_toml(CAMERA_ARRAY_TOML)
+timestamps: SynchronizedTimestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+box_tracks: BoxTracks
+all_points: ImagePoints
 box_tracks, all_points = track_objects_and_keypoints(
     VIDEOS,
     tracker.detector,
@@ -130,21 +137,21 @@ box_tracks, all_points = track_objects_and_keypoints(
     frame_step=1,
     min_confidence=card.confidence_threshold,
 )
-subject_boxes = box_tracks.exclude_edge_boxes().primary_tracks()
-image_points = all_points.filter_to_boxes(subject_boxes)
+subject_boxes: BoxTracks = box_tracks.exclude_edge_boxes().primary_tracks()
+image_points: ImagePoints = all_points.filter_to_boxes(subject_boxes)
 
 # Solve poses from unconstrained body keypoints.
 # Keep the measured intrinsics fixed.
-run = calibrate_extrinsics(
+run: CalibrationRun = calibrate_extrinsics(
     image_points,
     cameras,
     constraints=None,
     refine_intrinsics=False,
 )
-volume = run.capture_volume
+volume: CaptureVolume = run.capture_volume
 
 # Anchor scale to subject height, orient +Z from GeoCalib vertical, and set the floor.
-vertical = estimate_vertical(VIDEOS, cameras)
+vertical: VerticalEstimate = estimate_vertical(VIDEOS, cameras)
 volume = volume.scaled(card.stature_cue(meters=SUBJECT_HEIGHT_M))
 volume = volume.oriented(up=vertical.up_per_cam)
 volume = volume.grounded()
@@ -212,7 +219,7 @@ You can reopen it later without loading a tracker or model card.
 from caliscope.api import CaptureVolume
 from caliscope.gui import view_capture_volume
 
-volume = CaptureVolume.load("pose_based_capture_volume")
+volume: CaptureVolume = CaptureVolume.load("pose_based_capture_volume")
 view_capture_volume(volume, fps=30)
 ```
 

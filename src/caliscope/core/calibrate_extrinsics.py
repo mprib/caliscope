@@ -11,7 +11,7 @@ import logging
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
-
+from typing import TYPE_CHECKING
 
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.bundle_parameterization import (
@@ -20,11 +20,14 @@ from caliscope.core.bundle_parameterization import (
     validate_standard_distortions,
 )
 from caliscope.core.capture_volume import CaptureVolume
-from caliscope.core.constraints import ConstraintSet, RigidityReport
+from caliscope.core.constraints import ConstraintSet, DistanceConstraint, RigidityReport
 from caliscope.core.point_data import ImagePoints, _linked_rows_only
 from caliscope.exceptions import CalibrationError
 from caliscope.core.scale_accuracy import compute_depth_ratios
 from caliscope.task_manager.cancellation import CancellationToken
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -432,7 +435,7 @@ def _validate_two_sided_extraction(image_points: ImagePoints, thickness_m: float
             )
 
 
-def _count_firing_cross_face_rows(world_df, distances: tuple) -> int:
+def _count_firing_cross_face_rows(world_df: pd.DataFrame, distances: tuple[DistanceConstraint, ...]) -> int:
     """Count cross-object constraint rows with at least one firing sync index.
 
     A row fires at sync_index s when both endpoints have a triangulated world

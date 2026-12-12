@@ -41,6 +41,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -69,6 +70,11 @@ from caliscope.synthetic.explorer.widgets import (
     StoryboardView,
 )
 from caliscope.synthetic.synthetic_scene import SyntheticScene
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+    from PySide6.QtGui import QCloseEvent
 from caliscope.synthetic.scene_factories import (
     aruco_multi_object_scene,
     charuco_target_scene,
@@ -413,7 +419,7 @@ class ExplorerTab(QWidget):
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         table.setMaximumHeight(22 * n_cams + table.horizontalHeader().height() + 4)
 
-    def _on_filter_changed(self, coverage) -> None:
+    def _on_filter_changed(self, coverage: NDArray[np.int64]) -> None:
         """Handle filter/coverage matrix update from presenter."""
         killed_set = set(self._presenter.filter_config.killed_linkages)
         self._heatmap.set_data(coverage, killed_set)
@@ -518,7 +524,7 @@ class ExplorerTab(QWidget):
         self._presenter.cancel_pipeline()
         logger.info("ExplorerTab cleaned up")
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         """Defensive cleanup if explicit cleanup wasn't called."""
         self.cleanup()
         super().closeEvent(event)

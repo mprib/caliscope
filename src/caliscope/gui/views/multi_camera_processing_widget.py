@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from numpy.typing import NDArray
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -285,7 +286,7 @@ class MultiCameraProcessingWidget(QWidget):
             col = i % self._current_columns
             self._camera_grid.addWidget(card, row, col)
 
-    def resizeEvent(self, event) -> None:
+    def resizeEvent(self, event: QResizeEvent) -> None:
         """Recalculate grid columns when widget width changes."""
         super().resizeEvent(event)
 

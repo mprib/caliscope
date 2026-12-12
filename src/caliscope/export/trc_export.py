@@ -41,7 +41,7 @@ def xyz_to_wide_labelled(xyz: pd.DataFrame, tracker: Tracker) -> pd.DataFrame:
     return df_merged
 
 
-def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path):
+def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path) -> None:
     """
     Will save a .trc file in the same folder as the long xyz data.
     Uses frame_time from the xyz DataFrame directly (carried through from triangulation).

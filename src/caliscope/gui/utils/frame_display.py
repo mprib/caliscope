@@ -1,10 +1,14 @@
 """Convert OpenCV frames for display in Qt widgets."""
 
+from typing import cast
+
 import cv2
+import numpy as np
+from numpy.typing import NDArray
 from PySide6.QtGui import QImage
 
 
-def resize_to_square(frame):
+def resize_to_square(frame: NDArray[np.uint8]) -> NDArray[np.uint8]:
     height = frame.shape[0]
     width = frame.shape[1]
 
@@ -15,7 +19,7 @@ def resize_to_square(frame):
     pad_color = [0, 0, 0]
     # pad_color = [100, 100, 100]
 
-    frame = cv2.copyMakeBorder(
+    padded = cv2.copyMakeBorder(
         frame,
         height_pad,
         height_pad,
@@ -25,10 +29,10 @@ def resize_to_square(frame):
         value=pad_color,
     )
 
-    return frame
+    return cast(NDArray[np.uint8], padded)
 
 
-def cv2_to_qlabel(frame):
+def cv2_to_qlabel(frame: NDArray[np.uint8]) -> QImage:
     if frame.ndim == 2:
         image = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
     else:

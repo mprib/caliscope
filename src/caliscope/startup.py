@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import rtoml
 
@@ -10,7 +11,7 @@ from caliscope import APP_SETTINGS_PATH, LOG_FILE_PATH, __package_name__, __repo
 logger = logging.getLogger(__name__)
 
 
-def initialize_app():
+def initialize_app() -> dict[str, Any]:
     """
     Ensures that necessary application directories and the settings file exist.
     Returns the loaded user settings.

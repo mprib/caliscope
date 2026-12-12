@@ -9,13 +9,19 @@ Callers lazy-import onnxruntime themselves first so their error messages can
 name the right install extra; this module assumes it is importable.
 """
 
+from __future__ import annotations
+
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import onnxruntime as ort  # type: ignore[reportMissingImports]  # no type stubs
 
 logger = logging.getLogger(__name__)
 
 
-def create_inference_session(model_path: Path):
+def create_inference_session(model_path: Path) -> ort.InferenceSession:
     """Create an onnxruntime InferenceSession on the best available provider.
 
     Prefers CUDAExecutionProvider when the installed build advertises it,

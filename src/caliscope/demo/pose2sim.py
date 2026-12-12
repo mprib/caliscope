@@ -38,7 +38,7 @@ import urllib.request
 import webbrowser
 from importlib.resources import as_file, files
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from xml.etree import ElementTree
 
 import numpy as np
@@ -511,7 +511,7 @@ class RangeHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return
 
-    def send_head(self):  # type: ignore[override]
+    def send_head(self) -> BinaryIO | None:  # type: ignore[override]
         path = self.translate_path(self.path)
         if os.path.isdir(path):
             return super().send_head()

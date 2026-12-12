@@ -24,7 +24,7 @@ class TerrainCameraController:
     and to keep the view sensible for a mocap capture volume.
     """
 
-    def __init__(self, camera: Qt3DRender.QCamera):
+    def __init__(self, camera: Qt3DRender.QCamera) -> None:
         self._camera = camera
 
         # Spherical coordinates relative to focus point

@@ -225,6 +225,56 @@ class TestCrossFaceFiringCount:
         assert _count_firing_cross_face_rows(world_df, (intra,)) == 0
 
 
+class TestK3LockAndValidation:
+    def test_invalid_distortions_rejected_before_anchor_capture(self):
+        from copy import deepcopy
+        from caliscope.synthetic.scene_factories import intrinsic_perturbation_scene
+
+        scene = intrinsic_perturbation_scene()
+        cameras = deepcopy(scene.intrinsics_only_cameras())
+        cameras.cameras[0].distortions = np.array([0.1])  # 1-coef invalid
+
+        with pytest.raises(CalibrationError, match="requires 4 or 5 Brown-Conrady"):
+            calibrate_extrinsics(scene.image_points_noisy, cameras, constraints=None, refine_intrinsics=False)
+
+    def test_oob_k1_locks_instead_of_crashing_optimize(self):
+        from copy import deepcopy
+        from caliscope.core.capture_volume import CaptureVolume
+        from caliscope.synthetic.scene_factories import intrinsic_perturbation_scene
+
+        scene = intrinsic_perturbation_scene()
+        cameras = deepcopy(scene.intrinsics_only_cameras())
+        cameras.cameras[0].distortions = np.array([-1.2, 0.05, 0.0, 0.0, 0.0])
+
+        cv = CaptureVolume.bootstrap(scene.image_points_noisy, cameras)
+        opt = cv.optimize(refine_intrinsics=True, strict=False, max_nfev=10)
+
+        assert opt.optimization_status is not None
+        assert 0 in opt.optimization_status.bounds_locked_cam_ids
+        assert 0 not in opt.optimization_status.refined_cam_ids
+        assert opt.optimization_status.refined_cam_ids == frozenset({1, 2, 3})
+
+    def test_depth_ratio_gate_ignores_locked_camera(self, monkeypatch):
+        from copy import deepcopy
+        import caliscope.core.calibrate_extrinsics as ce_mod
+        from caliscope.synthetic.scene_factories import intrinsic_perturbation_scene
+
+        scene = intrinsic_perturbation_scene()
+        cameras = deepcopy(scene.intrinsics_only_cameras())
+        # Lock cam 0 with nonzero k3
+        cameras.cameras[0].distortions = np.array([-0.12, 0.05, 0.0, 0.0, 0.08])
+
+        # Pretend locked cam 0 has shallow depth ratio (1.1x), while eligible cams 1..3 are >= 2.5x
+        monkeypatch.setattr(ce_mod, "compute_depth_ratios", lambda _cv: {0: 1.1, 1: 2.5, 2: 2.6, 3: 2.7})
+
+        run = calibrate_extrinsics(scene.image_points_noisy, cameras, constraints=None, refine_intrinsics=True)
+
+        assert run.intrinsic_refinement_skipped is False
+        assert run.refined_cam_ids == frozenset({1, 2, 3})
+        assert run.capture_volume.optimization_status is not None
+        assert run.capture_volume.optimization_status.k3_locked_cam_ids == frozenset({0})
+
+
 if __name__ == "__main__":
     from pathlib import Path
 

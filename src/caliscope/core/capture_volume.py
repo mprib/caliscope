@@ -54,6 +54,10 @@ class OptimizationStatus:
     iterations: int  # nfev from scipy
     final_cost: float
     bound_warnings: tuple = ()
+    refine_requested: bool = False
+    refined_cam_ids: frozenset[int] = frozenset()
+    k3_locked_cam_ids: frozenset[int] = frozenset()
+    bounds_locked_cam_ids: frozenset[int] = frozenset()
 
 
 # Mapping from scipy least_squares status codes to human-readable reasons
@@ -453,12 +457,39 @@ class CaptureVolume:
         new_points_xyz = parameterization.unpack_into(new_camera_array, result.x)
 
         bound_warnings = parameterization.bound_warnings(result.x)
+        observed_cam_ids = frozenset(int(c) for c in matched_img_df["cam_id"].unique())
+        refined_cam_ids = frozenset(
+            block.cam_id
+            for block in parameterization.blocks
+            if block.free_intrinsics and block.cam_id in observed_cam_ids
+        )
+        k3_locked: set[int] = set()
+        bounds_locked: set[int] = set()
+        if refine_intrinsics:
+            from caliscope.core.bundle_parameterization import (
+                camera_has_nonzero_k3,
+                camera_has_out_of_bounds_distortion,
+            )
+
+            for block in parameterization.blocks:
+                if block.free_intrinsics or block.fisheye:
+                    continue
+                cam = new_camera_array.cameras[block.cam_id]
+                if camera_has_nonzero_k3(cam):
+                    k3_locked.add(block.cam_id)
+                elif camera_has_out_of_bounds_distortion(cam):
+                    bounds_locked.add(block.cam_id)
+
         optimization_status = OptimizationStatus(
             converged=converged,
             termination_reason=termination_reason,
             iterations=result.nfev,
             final_cost=float(result.cost),
             bound_warnings=bound_warnings,
+            refine_requested=refine_intrinsics,
+            refined_cam_ids=refined_cam_ids,
+            k3_locked_cam_ids=frozenset(k3_locked),
+            bounds_locked_cam_ids=frozenset(bounds_locked),
         )
 
         new_world_df = self.world_points.df.copy()

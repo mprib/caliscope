@@ -128,8 +128,15 @@ Pass `progress=None` to suppress it.
 `calibrate_intrinsics` returns an `IntrinsicCalibrationOutput` containing the calibrated `CameraData` and an `IntrinsicCalibrationReport` with RMSE and coverage metrics.
 `print_intrinsic_report` prints these with color-coded quality badges.
 
-This whole step is optional.
-The extrinsic pipeline can recover intrinsics during bundle adjustment; see [Calibrating without intrinsics](#calibrating-without-intrinsics-experimental) below. This path is experimental.
+For standard cameras, `calibrate_intrinsics` keeps the `k3` distortion term at zero by default (`fix_k3=True`).
+Pass `fix_k3=False` to fit it.
+If `k3` comes out nonzero, extrinsic calibration holds that camera's intrinsics fixed while still solving its position and orientation.
+Fisheye cameras do not use `k3`, so passing `fix_k3=False` for one raises `CalibrationError`.
+See [Camera Model Considerations](intrinsic_calibration.md#camera-model-considerations) for why `k3` is off by default.
+
+Intrinsic calibration is recommended before extrinsic calibration.
+Although the extrinsic pipeline has an experimental path that estimates intrinsics from scratch (see [Calibrating without intrinsics](#calibrating-without-intrinsics-experimental)), it depends on passing the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check).
+If that check fails, the pipeline falls back to rough guesses for focal length and distortion.
 
 To save intrinsics-only cameras for [pose-based calibration](pose_based_calibration.md), call `cameras.to_toml("camera_array.toml")`.
 
@@ -195,14 +202,16 @@ Build them from the same board definition you used for tracking.
 
 Two keyword arguments matter most:
 
-- `refine_intrinsics` (default `True`): re-estimate each camera's focal length and leading distortion jointly with the poses.
-  Refinement is subject to the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check): if any camera saw the target over too narrow a near-far depth range, refinement is disabled for the whole rig.
+- `refine_intrinsics` (default `True`): adjust each camera's focal length and leading distortion (`k1`, `k2`) along with the camera poses.
+  Cameras that cannot be refined (fisheye, nonzero `k3`, or out-of-bounds distortion) stay locked and are excluded from the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check).
+  If any remaining camera has too little near-to-far coverage, refinement is skipped for the whole rig.
 - `filter_percentile` (default `2.5`): the worst percentage of observations removed per camera between the two optimization passes.
 
 The returned `CalibrationRun` carries the calibrated volume plus diagnostics:
 
 ```python
 run.capture_volume  # the calibrated CaptureVolume
+run.refined_cam_ids  # cameras whose intrinsics were refined
 run.intrinsic_refinement_skipped  # True if refinement was requested but skipped by the depth-ratio check
 run.synthesized_cam_ids  # cameras whose intrinsics started from a blind guess
 run.intrinsic_estimates  # initial vs recovered f, k1, k2 per camera

@@ -100,9 +100,10 @@ class CameraQualityRow:
     k2: float
     source: str  # "refined" | "locked" | "estimated" | "—"
     depth_ratio: float | None
-    delta_f: float | None  # final - initial, None when source is estimated/unknown
+    delta_f: float | None  # final - initial, None when source is locked/estimated/unknown
     delta_k1: float | None
     delta_k2: float | None
+    source_tooltip: str = ""
 
 
 @dataclass(frozen=True)
@@ -787,10 +788,30 @@ class ExtrinsicCalibrationPresenter(QObject):
 
         anchors: dict[int, tuple[float, float, float]] = {}
         synthesized_ids: frozenset[int] = frozenset()
+        from caliscope.core.bundle_parameterization import (
+            camera_has_nonzero_k3,
+            camera_has_out_of_bounds_distortion,
+        )
+
+        status = cv.optimization_status
         if run is not None:
             synthesized_ids = run.synthesized_cam_ids
             for est in run.intrinsic_estimates:
                 anchors[est.cam_id] = (est.f_initial, est.k1_initial, est.k2_initial)
+            effective_refined_ids = run.refined_cam_ids
+            refine_requested = run.refine_requested
+            refinement_skipped = run.intrinsic_refinement_skipped
+        elif status is not None:
+            effective_refined_ids = status.refined_cam_ids
+            refine_requested = status.refine_requested
+            refinement_skipped = False
+        else:
+            effective_refined_ids = frozenset()
+            refine_requested = False
+            refinement_skipped = False
+
+        k3_locked_ids = status.k3_locked_cam_ids if status is not None else frozenset()
+        bounds_locked_ids = status.bounds_locked_cam_ids if status is not None else frozenset()
 
         rows: list[CameraQualityRow] = []
         for cam_id in sorted(report.by_camera.keys()):
@@ -804,23 +825,30 @@ class ExtrinsicCalibrationPresenter(QObject):
             delta_f: float | None = None
             delta_k1: float | None = None
             delta_k2: float | None = None
-            if run is None:
+            source_tooltip = ""
+            if run is None and status is None:
                 source = "—"
             elif cam_id in synthesized_ids:
                 source = "estimated"
-            elif cam_id in anchors:
-                is_fisheye = cam is not None and cam.fisheye
-                source = (
-                    "refined"
-                    if (self._refine_intrinsics and not run.intrinsic_refinement_skipped and not is_fisheye)
-                    else "locked"
-                )
-                f_init, k1_init, k2_init = anchors[cam_id]
-                delta_f = f_px - f_init
-                delta_k1 = k1 - k1_init
-                delta_k2 = k2 - k2_init
+            elif cam_id in effective_refined_ids:
+                source = "refined"
+                if cam_id in anchors:
+                    f_init, k1_init, k2_init = anchors[cam_id]
+                    delta_f = f_px - f_init
+                    delta_k1 = k1 - k1_init
+                    delta_k2 = k2 - k2_init
             else:
-                source = "—"
+                source = "locked"
+                if not refine_requested:
+                    source_tooltip = "Locked: intrinsic refinement disabled"
+                elif refinement_skipped:
+                    source_tooltip = "Locked: depth ratio below 2.0x"
+                elif cam is not None and cam.fisheye:
+                    source_tooltip = "Locked: fisheye lens model"
+                elif cam_id in k3_locked_ids or (cam is not None and camera_has_nonzero_k3(cam)):
+                    source_tooltip = "Locked: nonzero k3 (recalibrate intrinsics to refine)"
+                elif cam_id in bounds_locked_ids or (cam is not None and camera_has_out_of_bounds_distortion(cam)):
+                    source_tooltip = "Locked: initial distortion outside refinement bounds"
 
             dr = depth_ratios.get(cam_id)
             depth_ratio = None if dr is None or np.isnan(dr) else dr
@@ -838,6 +866,7 @@ class ExtrinsicCalibrationPresenter(QObject):
                     delta_f=delta_f,
                     delta_k1=delta_k1,
                     delta_k2=delta_k2,
+                    source_tooltip=source_tooltip,
                 )
             )
         return rows
@@ -884,8 +913,11 @@ class ExtrinsicCalibrationPresenter(QObject):
         status: OptimizationStatus | None,
         run: CalibrationRun | None,
         depth_ratios: dict[int, float] | None = None,
+        camera_array: CameraArray | None = None,
     ) -> list[str]:
         """Build warning strings from optimization status and calibration run."""
+        from caliscope.core.bundle_parameterization import camera_can_refine_intrinsics
+
         warnings: list[str] = []
         if status is not None and not status.converged:
             warnings.append("Optimization did not converge")
@@ -897,12 +929,35 @@ class ExtrinsicCalibrationPresenter(QObject):
         if run is not None and run.intrinsic_refinement_skipped:
             threshold = MIN_DEPTH_RATIO_FOR_INTRINSIC_REFINEMENT
             gate_ratios = dict(run.depth_ratios) if run.depth_ratios else (depth_ratios or {})
+            if camera_array is not None:
+                gate_ratios = {
+                    cid: r
+                    for cid, r in gate_ratios.items()
+                    if (cam := camera_array.cameras.get(cid)) is not None and camera_can_refine_intrinsics(cam)
+                }
             low = [(cid, r) for cid, r in sorted(gate_ratios.items()) if np.isnan(r) or r < threshold]
             if low:
                 details = ", ".join(f"cam {cid} ({'n/a' if np.isnan(r) else f'{r:.2f}x'})" for cid, r in low)
                 warnings.append(f"Intrinsic refinement skipped (depth ratio below {threshold:.1f}x: {details})")
             else:
                 warnings.append(f"Intrinsic refinement skipped (depth ratio below {threshold:.1f}x)")
+
+        refine_requested = (
+            run.refine_requested if run is not None else (status.refine_requested if status is not None else False)
+        )
+        refinement_skipped = run.intrinsic_refinement_skipped if run is not None else False
+        if refine_requested and not refinement_skipped and status is not None:
+            if status.k3_locked_cam_ids:
+                cams_str = ", ".join(f"cam {cid}" for cid in sorted(status.k3_locked_cam_ids))
+                warnings.append(
+                    f"Intrinsic refinement locked for {cams_str} (nonzero k3). "
+                    "Recalibrate intrinsics to enable refinement."
+                )
+            if status.bounds_locked_cam_ids:
+                cams_str = ", ".join(f"cam {cid}" for cid in sorted(status.bounds_locked_cam_ids))
+                warnings.append(
+                    f"Intrinsic refinement locked for {cams_str} (initial k1/k2 outside refinement bounds)."
+                )
 
         if run is not None and run.dropped_static_markers:
             ids_str = ", ".join(str(m) for m in run.dropped_static_markers)
@@ -927,7 +982,7 @@ class ExtrinsicCalibrationPresenter(QObject):
         depth_ratios = compute_depth_ratios(cv)
         camera_rows = self._build_camera_rows(cv, depth_ratios)
         marker_rows = self._build_marker_rows(scale_report)
-        warnings = self._build_warnings(status, run, depth_ratios)
+        warnings = self._build_warnings(status, run, depth_ratios, cv.camera_array)
 
         moving_pct, static_pct = scale_report.split_relative_rmse_pct
         has_pairs = len(scale_report.frame_errors) > 0

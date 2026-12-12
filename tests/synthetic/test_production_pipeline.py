@@ -253,8 +253,11 @@ class TestCleanSceneProduction:
         assert status is not None
         assert status.bound_warnings == ()
         assert set(compute_depth_ratios(result.capture_volume)) == posed_ids
-        # Ring geometry: depth ratio ~1.29 < 2.0 check, so refinement is skipped.
-        assert result.intrinsic_refinement_skipped
+        # Default WEBCAM lens has nonzero k3, so all cameras are k3-locked (no eligible
+        # cameras for the depth-ratio check, and no intrinsics are refined).
+        assert result.refined_cam_ids == frozenset()
+        assert status.k3_locked_cam_ids == posed_ids
+        assert not result.intrinsic_refinement_skipped
 
         assert len(result.intrinsic_estimates) == len(posed_ids)
         for est in result.intrinsic_estimates:

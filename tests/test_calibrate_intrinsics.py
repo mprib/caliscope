@@ -71,14 +71,54 @@ class TestCalibrateIntrinsics:
         assert 0.3 * IMAGE_SIZE[0] < cx < 0.7 * IMAGE_SIZE[0]
         assert 0.3 * IMAGE_SIZE[1] < cy < 0.7 * IMAGE_SIZE[1]
 
-        # Standard model has 5 distortion coefficients
+        # Standard model has 5 distortion coefficients with k3 locked to 0.0 by default
         assert result.distortions.shape == (5,)
+        assert float(result.distortions[4]) == 0.0
 
         # Reprojection error should be reasonable (< 1 pixel is good)
         assert 0 < result.reprojection_error < 2.0
 
         # Frames used should match selected (or less if some had insufficient corners)
         assert 0 < result.frames_used <= len(selected)
+
+    def test_calibrate_fix_k3_false_allows_nonzero_k3(self):
+        """Passing fix_k3=False lets cv2.calibrateCamera fit k3 freely."""
+        image_points, cam0_frames = _load_test_data()
+        selected = cam0_frames[:30]
+
+        result = calibrate_intrinsics(
+            image_points,
+            cam_id=0,
+            image_size=IMAGE_SIZE,
+            selected_frames=selected,
+            fix_k3=False,
+        )
+
+        assert result.distortions.shape == (5,)
+        assert float(result.distortions[4]) != 0.0
+
+    def test_calibrate_fisheye_rejects_explicit_fix_k3_false(self):
+        """Explicit fix_k3=False with fisheye=True raises ValueError in core and CalibrationError in api."""
+        from caliscope.api import calibrate_intrinsics as api_calibrate_intrinsics
+        from caliscope.cameras.camera_array import CameraData
+        from caliscope.exceptions import CalibrationError
+
+        image_points, cam0_frames = _load_test_data()
+        selected = cam0_frames[:10]
+
+        with pytest.raises(ValueError, match="fix_k3=False is not supported for fisheye"):
+            calibrate_intrinsics(
+                image_points,
+                cam_id=0,
+                image_size=IMAGE_SIZE,
+                selected_frames=selected,
+                fisheye=True,
+                fix_k3=False,
+            )
+
+        fisheye_cam = CameraData(cam_id=0, size=IMAGE_SIZE, fisheye=True)
+        with pytest.raises(CalibrationError, match="fix_k3=False is not supported for fisheye"):
+            api_calibrate_intrinsics(image_points, fisheye_cam, fix_k3=False)
 
     def test_calibrate_insufficient_frames_raises(self):
         """Calibration with no valid frames raises ValueError."""

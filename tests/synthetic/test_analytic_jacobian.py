@@ -113,9 +113,9 @@ class TestReprojectionJacobian:
         _assert_jacobians_match(analytic, fd)
 
     def test_mixed_fisheye_pinhole_matches_fd(self) -> None:
-        """Fisheye block (6 params, locked) alongside a free pinhole block (9 params).
+        """Fisheye (6 params), free pinhole (9 params), and k3-locked pinhole (6 params).
 
-        Covers the fisheye Jacobian column slicing and heterogeneous block offsets.
+        Covers fisheye Jacobian column slicing, nonzero-k3 lock, and heterogeneous block offsets.
         """
         rvec0, tvec0 = np.array([0.1, -0.05, 0.02]), np.array([0.0, 0.1, 3.0])
         K0 = np.array([[600.0, 0, 320], [0, 590.0, 240], [0, 0, 1]])
@@ -123,7 +123,11 @@ class TestReprojectionJacobian:
 
         rvec1, tvec1 = np.array([-0.08, 0.12, -0.04]), np.array([0.5, -0.1, 3.2])
         K1 = np.array([[610.0, 0, 315], [0, 605.0, 245], [0, 0, 1]])
-        dist1 = np.array([0.08, -0.03, 0.001, -0.002, 0.005])
+        dist1 = np.array([0.08, -0.03, 0.001, -0.002, 0.0])
+
+        rvec2, tvec2 = np.array([0.05, 0.09, -0.02]), np.array([-0.4, 0.15, 3.1])
+        K2 = np.array([[620.0, 0, 322], [0, 615.0, 238], [0, 0, 1]])
+        dist2 = np.array([0.07, -0.04, 0.001, -0.001, 0.005])
 
         camera_array = CameraArray(
             {
@@ -144,6 +148,14 @@ class TestReprojectionJacobian:
                     rotation=cv2.Rodrigues(rvec1)[0],
                     translation=tvec1,
                 ),
+                2: CameraData(
+                    cam_id=2,
+                    size=(640, 480),
+                    matrix=K2,
+                    distortions=dist2,
+                    rotation=cv2.Rodrigues(rvec2)[0],
+                    translation=tvec2,
+                ),
             }
         )
 
@@ -153,17 +165,19 @@ class TestReprojectionJacobian:
 
         proj0, _ = cv2.fisheye.projectPoints(pts, rvec0.reshape(3, 1), tvec0.reshape(3, 1), K0, dist0.reshape(4, 1))
         proj1, _ = cv2.projectPoints(pts, rvec1, tvec1, K1, dist1)
-        exact = np.vstack([proj0.reshape(-1, 2), proj1.reshape(-1, 2)])
+        proj2, _ = cv2.projectPoints(pts, rvec2, tvec2, K2, dist2)
+        exact = np.vstack([proj0.reshape(-1, 2), proj1.reshape(-1, 2), proj2.reshape(-1, 2)])
 
         image_coords = exact + rng.normal(0, 0.5, exact.shape)
-        camera_indices = np.repeat(np.array([0, 1], dtype=np.int16), len(points))
-        obj_indices = np.tile(np.arange(len(points), dtype=np.int32), 2)
+        camera_indices = np.repeat(np.array([0, 1, 2], dtype=np.int16), len(points))
+        obj_indices = np.tile(np.arange(len(points), dtype=np.int32), 3)
 
         parameterization = BundleParameterization.from_camera_array(
             camera_array, n_points=len(points), refine_intrinsics=True
         )
         assert parameterization.blocks[0].n_params == 6
         assert parameterization.blocks[1].n_params == 9
+        assert parameterization.blocks[2].n_params == 6
         x0 = parameterization.pack(camera_array, points)
 
         def fun(x):

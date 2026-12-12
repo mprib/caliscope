@@ -684,18 +684,26 @@ def extract_image_points_multicam(
 def calibrate_intrinsics(
     image_points: ImagePoints,
     camera: CameraData,
+    *,
+    fix_k3: bool = True,
 ) -> IntrinsicCalibrationOutput:
     """Calibrate camera intrinsic parameters from 2D observations.
 
     Args:
         image_points: 2D observations with obj_loc columns (from charuco tracking).
         camera: Camera to calibrate (provides cam_id, image size, fisheye flag).
+        fix_k3: If True (default), lock the Brown-Conrady k3 term to 0.0 via
+            cv2.CALIB_FIX_K3. Passing fix_k3=False lets the standard solver fit
+            k3; any resulting nonzero k3 locks downstream BA intrinsic refinement
+            for that camera. Default fix_k3=True works on fisheye cameras;
+            explicit fix_k3=False with a fisheye camera raises CalibrationError.
 
     Returns:
         IntrinsicCalibrationOutput with .camera and .report.
 
     Raises:
-        CalibrationError: If obj_loc data missing or calibration fails.
+        CalibrationError: If obj_loc data missing, calibration fails, or
+            fix_k3=False is passed for a fisheye camera.
     """
     from caliscope.core.calibrate_intrinsics import run_intrinsic_calibration
 
@@ -708,6 +716,6 @@ def calibrate_intrinsics(
         )
 
     try:
-        return run_intrinsic_calibration(camera, image_points)
+        return run_intrinsic_calibration(camera, image_points, fix_k3=fix_k3)
     except ValueError as e:
         raise CalibrationError(str(e)) from e

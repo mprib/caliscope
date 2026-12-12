@@ -227,10 +227,12 @@ class CalibrationResultsDisplay(QWidget):
         self._k3_label = QLabel("—")
         k3_row = self._create_info_label(
             "k3:",
-            "Third radial distortion term. k1 and k2 capture most distortion; k3 "
-            "models residual higher-order effects.\n\n"
-            "Typically small but non-zero for most lenses. Larger values are common "
-            "with wide-angle lenses where distortion is more complex.",
+            "Third radial distortion term (r^6). Standard calibration fixes k3 to 0.0 "
+            "by default to reduce unstable corner extrapolation and keep extrinsic "
+            "intrinsic refinement well-conditioned.\n\n"
+            "If you need to fit k3 freely for a specific lens, pass fix_k3=False in "
+            "the scripting API (cameras with nonzero k3 stay locked during extrinsic "
+            "refinement).",
         )
 
         dist_layout.addRow(k1_row, self._k1_label)

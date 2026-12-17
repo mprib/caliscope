@@ -1,7 +1,8 @@
-"""Box tracking and box-limited keypoint and embedding passes for synchronized recordings.
+"""Box tracking, keypoint estimation, and re-identification embeddings for synchronized recordings.
 
-This module keeps detection, camera-local box tracking, keypoint estimation, and
-re-identification embedding extraction as separate passes.  Boxes are stored in
+track_objects_and_keypoints detects, tracks, and estimates keypoints in one
+decode pass.  track_objects and estimate_keypoints run the same steps as
+separate passes, for keypoints limited to selected boxes.  Boxes are stored in
 the original video coordinate system so they can be inspected and persisted
 without depending on inference rotation.
 """

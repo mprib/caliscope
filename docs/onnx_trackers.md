@@ -287,7 +287,7 @@ Weights are downloaded in-app on first use.
 
 | Model | Format | Input Size | Keypoints | Download Size | Notes |
 |-------|--------|------------|-----------|---------------|-------|
-| RTMPose-t Halpe26 | SimCC | 192×256 | 26 | 13 MB | Fastest, good for real-time |
+| RTMPose-t Halpe26 | SimCC | 192×256 | 26 | 13 MB | Smallest and fastest |
 | RTMPose-s Halpe26 | SimCC | 192×256 | 26 | 21 MB | Balanced speed/accuracy |
 | RTMPose-m Halpe26 | SimCC | 192×256 | 26 | 50 MB | Higher accuracy |
 | RTMPose-l Halpe26 | SimCC | 192×256 | 26 | 100 MB | High accuracy |

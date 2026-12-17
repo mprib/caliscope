@@ -456,9 +456,10 @@ class ConstraintSet:
         _safe_write_toml(data, path)
 
     @classmethod
-    def from_toml(cls, path: Path) -> ConstraintSet:
+    def from_toml(cls, path: Path | str) -> ConstraintSet:
         from caliscope.persistence import PersistenceError
 
+        path = Path(path)
         if not path.exists():
             raise PersistenceError(f"ConstraintSet file not found: {path}")
         try:

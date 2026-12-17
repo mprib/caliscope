@@ -54,10 +54,11 @@ pose_card: ModelCard = ModelCard.from_toml(card_dir / "rtmpose_l_halpe26.toml", 
 encoder_card: ReidentificationCard = ReidentificationCard.from_toml(
     card_dir / "osnet_ain_x1_0_msmt17.toml", models_dir=MODELS_DIR
 )
-for card in (pose_card, pose_card.detector, encoder_card):
+for card in (*pose_card.missing_downloads, encoder_card):
     if not card.onnx_exists:
         download_and_extract_model(card, MODELS_DIR)
 tracker: OnnxTracker = OnnxTracker(pose_card)
+assert tracker.detector is not None  # Halpe26 cards include a person detector
 encoder: ReidentificationEncoder = ReidentificationEncoder(encoder_card)
 
 # 1. Track every box and estimate its keypoints in one pass over the videos.
@@ -134,7 +135,7 @@ The decision has two stages.
 **At each sampled moment**, the boxes of all cameras are matched with the method of Dong et al. (2019), Section 3.2.
 Pairs of boxes from different cameras with at least three shared keypoints get a geometric affinity.
 It asks whether the keypoints of each box lie near the epipolar lines of the other box's keypoints.
-When both tracks have mean embeddings, Caliscope maps their cosine similarity to an appearance affinity and combines the two scores.
+When both tracks have mean embeddings, Caliscope maps their cosine similarity to a re-identification affinity and combines the two scores.
 The combined affinity is the geometric mean of the two, so a pair that fails the geometry cannot match however alike the crops look.
 Pairs with a missing embedding use geometry alone.
 The method then finds the set of matches that agrees around every loop of cameras: if box A matches B and B matches C, then A matches C.

@@ -122,7 +122,8 @@ cam_id,frame_time
 - Rows from different cameras may be interleaved in any order, while rows for a single camera must be in strictly increasing decoded-frame order
 - Cameras do not need the same number of frames or the same start time
 
-Caliscope automatically aligns the videos during processing, inserting blank frames where necessary to maintain temporal correspondence.
+Caliscope matches frames across cameras by their timestamps.
+When a camera has no frame for a given moment, that camera contributes no observation at that moment.
 
 ### Calibration Output
 

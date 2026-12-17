@@ -89,7 +89,8 @@ See [The ArUco Calibration Set](aruco_calibration_set.md) for the full guide.
 
 A standard checkerboard pattern. Simpler to print than a ChArUco board, but the whole board must be visible: OpenCV's chessboard detector is all-or-nothing, so a corner cut off by the frame edge or covered by a hand loses the entire view.
 
-**Row and Column Count**: Same convention as ChArUco boards. Values are not interchangeable.
+**Row and Column Count**: In the GUI, enter the number of squares, as for ChArUco boards. Values are not interchangeable.
+The Python `Chessboard` class instead takes inner corner counts, one fewer than the squares in each direction.
 
 The GUI offers chessboard for intrinsic calibration only.
 The pipeline supports extrinsic use through the [scripting API](scripting.md#chessboard-extrinsics).

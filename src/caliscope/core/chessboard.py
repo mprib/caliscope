@@ -50,7 +50,7 @@ class Chessboard:
         return object_points
 
     @classmethod
-    def from_toml(cls, path: Path) -> "Chessboard":
+    def from_toml(cls, path: Path | str) -> "Chessboard":
         """Load Chessboard from TOML file.
 
         Raises:
@@ -58,6 +58,7 @@ class Chessboard:
         """
         from caliscope.persistence import PersistenceError
 
+        path = Path(path)
         if not path.exists():
             raise PersistenceError(f"Chessboard file not found: {path}")
 

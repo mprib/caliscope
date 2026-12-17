@@ -110,7 +110,7 @@ intrinsic_videos: dict[int, Path] = {
 cameras: CameraArray = CameraArray.from_video_metadata(intrinsic_videos)
 ```
 
-This reads resolution and frame rate from each video and creates uncalibrated `CameraData` entries.
+This reads the resolution of each video and creates uncalibrated `CameraData` entries.
 The dictionary keys are camera IDs, which must stay consistent across intrinsic and extrinsic videos.
 
 ## Step 3: Intrinsic calibration
@@ -242,7 +242,8 @@ Per-camera near/far depth ratios are available via `compute_depth_ratios(run.cap
 
 Check `intrinsic_refinement_skipped` when you expected refinement: a `True` here with poor results usually means the target was not moved toward and away from the cameras enough.
 
-`calibrate_extrinsics` accepts a `progress` callback (`progress=lambda pct, msg: print(pct, msg)`); it runs silently by default.
+By default, `calibrate_extrinsics` shows a progress spinner in the terminal.
+Pass your own callback (`progress=lambda pct, msg: print(pct, msg)`) to handle progress yourself, or `progress=None` to run silently.
 
 ### Manual pipeline control
 
@@ -268,7 +269,7 @@ sync_idx = volume.unique_sync_indices[len(volume.unique_sync_indices) // 2]
 volume = volume.align_to_object(sync_idx)
 ```
 
-This applies a similarity transform (Umeyama algorithm) that aligns the world coordinate frame to the board's position at the chosen sync index.
+This applies a rigid transform (rotation and translation, no scaling) that aligns the world coordinate frame to the board's position at the chosen sync index.
 Pick a frame where the board is at your desired origin.
 
 ### Rotate the axes
@@ -438,6 +439,7 @@ For human recordings, you can select one person's box track before estimating ke
 ```python
 from caliscope.api import BoxTracks, FrameTimestamps, ImagePoints, track_objects_and_keypoints
 
+assert pose_tracker.detector is not None  # Halpe26 cards include a person detector
 timestamps: FrameTimestamps = FrameTimestamps.from_videos(videos, anchors={cam_id: 0 for cam_id in videos})
 box_tracks: BoxTracks
 all_points: ImagePoints
@@ -524,8 +526,10 @@ Repeated observations from one camera count as one view.
 | `keypoint_id` | Keypoint (board corner or pose landmark) within the object |
 | `img_loc_x`, `img_loc_y` | Pixel location in the original image |
 | `obj_loc_x`, `obj_loc_y`, `obj_loc_z` | Known location on the target in its own frame (empty for pose keypoints) |
+| `frame_time` | Capture time of the source frame; may be empty |
 | `track_id` | Optional. Camera-local track from person tracking |
 | `frame_index` | Optional. Source video frame |
+| `confidence` | Optional. Pose model score for the keypoint |
 
 | `WorldPoints` column | Meaning |
 |---|---|

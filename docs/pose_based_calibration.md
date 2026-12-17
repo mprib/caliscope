@@ -117,11 +117,10 @@ OUTPUT_DIR = Path("pose_based_capture_volume")
 # Load the packaged RTMPose-l Halpe26 card without starting the GUI.
 card_path = Path(str(files("caliscope.trackers.model_cards"))) / "rtmpose_l_halpe26.toml"
 card: ModelCard = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
-if not card.onnx_exists:
-    download_and_extract_model(card, MODELS_DIR)
-if not card.detector.onnx_exists:
-    download_and_extract_model(card.detector, MODELS_DIR)
+for missing in card.missing_downloads:
+    download_and_extract_model(missing, MODELS_DIR)
 tracker: OnnxTracker = OnnxTracker(card)
+assert tracker.detector is not None  # Halpe26 cards include a person detector
 
 # Detect, track, and estimate keypoints in one pass over the videos.
 # Drop border-clipped boxes (24 px default), keep the primary person, and select their keypoints in memory.

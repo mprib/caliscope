@@ -96,8 +96,8 @@ If your cameras are hardware-synchronized (same frame count in every file), Cali
 
 !!! warning "Non-synchronized cameras"
     If your cameras are not hardware-synchronized, include a `timestamps.csv` with per-frame timing.
-    Without it, Caliscope infers timestamps by spreading each camera's frames over the mean clip duration.
-    This assumes aligned starts and works for clips with matching frame rates and frame counts.
+    Without it, Caliscope assigns each camera constant-interval timestamps starting at frame 0 using that video's reported frame rate.
+    This assumes aligned starts and leaves extra frames at the end of longer clips unmatched.
     Caliscope warns when frame counts differ or frame rates differ by at least 1%.
 
 ### `timestamps.csv` Format
@@ -119,7 +119,7 @@ cam_id,frame_time
 
 - **cam_id**: Must match the camera IDs from your video filenames
 - **frame_time**: Numerical timestamp for when the frame was captured (e.g., from Python's `time.perf_counter()`)
-- Rows can be in any order
+- Rows from different cameras may be interleaved in any order, while rows for a single camera must be in strictly increasing decoded-frame order
 - Cameras do not need the same number of frames or the same start time
 
 Caliscope automatically aligns the videos during processing, inserting blank frames where necessary to maintain temporal correspondence.

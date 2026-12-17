@@ -1,7 +1,7 @@
 """End-to-end test of the migrated reconstruction seam.
 
 Mirrors ReconstructionPresenter's worker chain on real calibrated data:
-SynchronizedTimestamps.load -> process_synchronized_recording (+ OverlayVideoWriter)
+FrameTimestamps -> SynchronizedTimestamps -> process_synchronized_recording (+ OverlayVideoWriter)
 -> reconstruct_xyz. Guards the integration the presenter has no direct test for.
 """
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from caliscope import __root__
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.charuco import Charuco
+from caliscope.core.frame_timestamps import FrameTimestamps
 from caliscope.core.process_synchronized_recording import process_synchronized_recording
 from caliscope.helper import copy_contents_to_clean_dest
 from caliscope.reconstruction.reconstruct_xyz import reconstruct_xyz
@@ -30,8 +31,12 @@ def test_reconstruction_pipeline_produces_xyz_trc_and_overlay(tmp_path: Path):
     video_paths = {cam_id: recording_dir / f"cam_{cam_id}.mp4" for cam_id in cam_ids}
     before_input_entries = sorted(p.name for p in recording_dir.iterdir())
 
-    # Remove timestamps.csv to also verify pure in-memory inference writes nothing to input dir
-    synced = SynchronizedTimestamps.load(recording_dir, cam_ids)
+    timestamps_csv = recording_dir / "timestamps.csv"
+    if timestamps_csv.exists():
+        frame_timestamps = FrameTimestamps.from_csv(timestamps_csv)
+    else:
+        frame_timestamps = FrameTimestamps.from_videos(video_paths)
+    synced = SynchronizedTimestamps(frame_timestamps)
     assert synced.mean_fps > 0  # C2: usable rate, never 0/inf
 
     tracker_dir = tmp_path / "outputs" / "recordings" / "extrinsic" / tracker.name

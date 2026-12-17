@@ -14,18 +14,20 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
 from caliscope.core.box_tracks import BOX_TRACK_COLUMNS, MIN_CROP_SIDE_PX, BoxTracks
+from caliscope.core.frame_timestamps import FrameTimestamps, _validate_cam_id, resolve_frame_timestamps
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.reidentification_embeddings import KEY_COLUMNS, ReidentificationEmbeddings
 from caliscope.packets import PixelFormat
 from caliscope.progress import ProgressCallback
 from caliscope.recording.frame_source import FrameSource
+from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.recording.video_utils import (
     camera_thread_budget,
     get_cached_video_index,
@@ -33,9 +35,6 @@ from caliscope.recording.video_utils import (
 )
 from caliscope.trackers.byte_tracker import LOW_SCORE_THRESHOLD, ByteTracker
 from caliscope.trackers.helper import apply_rotation, unrotate_points
-
-if TYPE_CHECKING:
-    from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 
 _T = TypeVar("_T")
 
@@ -144,7 +143,7 @@ def _track_pass(
     detector: ObjectDetector,
     keypoint_tracker: BoxKeypointTracker | None,
     *,
-    timestamps: SynchronizedTimestamps,
+    timestamps: FrameTimestamps | Path | str | None = None,
     min_confidence: float | None = None,
     frame_step: int = 1,
     rotation_counts: Mapping[int, int] | None = None,
@@ -163,17 +162,16 @@ def _track_pass(
             )
 
     video_paths = _video_paths(videos)
-    missing = set(video_paths) - set(timestamps.cam_ids)
-    if missing:
-        raise ValueError(f"Timestamps have no entry for cameras {sorted(missing)}")
-    selected_sync_indices = timestamps.sync_indices[::frame_step]
+    resolved = resolve_frame_timestamps(video_paths, timestamps)
+    synced = SynchronizedTimestamps(resolved)
+    selected_sync_indices = synced.sync_indices[::frame_step]
     rotations = rotation_counts or {}
     _, decode_threads = camera_thread_budget(len(video_paths))
 
     def process_camera(
         cam_id: int, path: Path, stop_event: threading.Event
     ) -> tuple[_BoxColumnChunk, _KeypointColumnChunk | None]:
-        work = _sync_work(timestamps, cam_id, selected_sync_indices)
+        work = _sync_work(synced, cam_id, selected_sync_indices)
         if progress is not None:
             progress.on_video_start(cam_id, len(work))
         if not work:
@@ -218,7 +216,7 @@ def _track_pass(
                 inf_h, inf_w = inference_frame.shape[:2]
                 boxes, scores = detector.detect(inference_frame, min_score=LOW_SCORE_THRESHOLD)
                 sync_idx = sync_for_frame[raw.frame_index]
-                frame_time = float(timestamps.time_for(cam_id, raw.frame_index))
+                frame_time = float(synced.time_for(cam_id, raw.frame_index))
                 for track_id, detected_box, detector_score in tracker.update(boxes, scores):
                     source_box = _unrotate_box(detected_box, rotation_count, src_w, src_h)
                     b_sync.append(sync_idx)
@@ -381,15 +379,17 @@ def track_objects(
     videos: Mapping[int, Path | str],
     detector: ObjectDetector,
     *,
-    timestamps: SynchronizedTimestamps,
+    timestamps: FrameTimestamps | Path | str | None = None,
     frame_step: int = 1,
     rotation_counts: Mapping[int, int] | None = None,
     progress: ProgressCallback | None = None,
 ) -> BoxTracks:
     """Detect and track every object box at sampled synchronized moments.
 
-    ``timestamps`` sets the alignment policy. ``frame_step`` counts synchronized
-    moments, and a camera with no frame at a sampled moment is skipped there.
+    ``timestamps`` provides per-camera capture timing as a ``FrameTimestamps``,
+    a timestamps CSV path, or ``None`` (frame-0 constant-interval inference from
+    video metadata). ``frame_step`` counts synchronized moments, and a camera
+    with no frame at a sampled moment is skipped there.
 
     Every returned row is unlinked: object_id is negative and unique per camera
     and track. IDs run -1, -2, ... over the (cam_id, track_id) pairs in
@@ -412,8 +412,8 @@ def track_objects_and_keypoints(
     detector: ObjectDetector,
     keypoint_tracker: BoxKeypointTracker,
     *,
-    timestamps: SynchronizedTimestamps,
     min_confidence: float,
+    timestamps: FrameTimestamps | Path | str | None = None,
     frame_step: int = 1,
     rotation_counts: Mapping[int, int] | None = None,
     progress: ProgressCallback | None = None,
@@ -702,7 +702,10 @@ def _check_frames_seen(by_frame: Mapping[int, Any], seen_frames: set[int], cam_i
 def _video_paths(videos: Mapping[int, Path | str]) -> dict[int, Path]:
     if not videos:
         raise ValueError("videos must contain at least one camera")
-    paths = {int(cam_id): Path(path) for cam_id, path in videos.items()}
+    paths: dict[int, Path] = {}
+    for raw_cam_id, raw_path in videos.items():
+        cam_id = _validate_cam_id(raw_cam_id)
+        paths[cam_id] = Path(raw_path)
     missing = {cam_id: path for cam_id, path in paths.items() if not path.exists()}
     if missing:
         detail = "\n".join(f"  cam {cam_id}: {path}" for cam_id, path in missing.items())

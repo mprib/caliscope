@@ -383,10 +383,10 @@ class MultiCameraProcessingPresenter(QObject):
         cam_ids = list(cameras.keys())
 
         # Construct timestamps synchronously at the boundary (Amendment 6).
-        # ValueError means incompatible videos -- emit failure and stay READY.
+        # ValueError / FileNotFoundError means incompatible or missing files -- emit failure and stay READY.
         try:
             synced_timestamps = SynchronizedTimestamps.from_video_set(video_set, cam_ids)
-        except ValueError as e:
+        except (ValueError, FileNotFoundError) as e:
             logger.error(f"Cannot load timestamps: {e}")
             self.processing_failed.emit(str(e))
             return

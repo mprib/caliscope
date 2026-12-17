@@ -16,6 +16,7 @@ from caliscope.api import (
     CaptureVolume,
     CharucoTracker,
     Charuco,
+    FrameTimestamps,
     ImagePoints,
     IntrinsicCalibrationOutput,
     CalibrationError,
@@ -47,6 +48,8 @@ def test_all_exports_resolve():
 
     missing = [name for name in api.__all__ if not hasattr(api, name)]
     assert not missing, f"__all__ names not importable from caliscope.api: {missing}"
+    assert "FrameTimestamps" in api.__all__
+    assert "SynchronizedTimestamps" not in api.__all__
 
 
 # ---------------------------------------------------------------------------
@@ -163,9 +166,12 @@ def test_extract_image_points_progress_callback():
     # Frames list length should equal the frame count (one call per frame)
     assert len(spy.frames) == reported_frame_count
 
-    # frame_time column must be present and have at least some non-NaN values
+    # frame_time and frame_index columns must be populated
     assert "frame_time" in image_points.df.columns
     assert image_points.df["frame_time"].notna().any()
+    assert "frame_index" in image_points.df.columns
+    assert image_points.df["frame_index"].notna().all()
+    assert (image_points.df["frame_index"] == image_points.df["sync_index"]).all()
 
 
 # ---------------------------------------------------------------------------
@@ -269,6 +275,33 @@ def test_extract_image_points_multicam_smoke(tmp_path: Path):
     # Charuco tracker populates obj_loc columns
     assert "obj_loc_x" in result.df.columns
     assert result.df["obj_loc_x"].notna().any()
+
+
+def test_extract_image_points_multicam_accepts_frame_timestamps(tmp_path: Path):
+    """extract_image_points_multicam accepts a FrameTimestamps object directly."""
+    copy_contents_to_clean_dest(CHARUCO_SESSION, tmp_path)
+
+    extrinsic_dir = tmp_path / "calibration" / "extrinsic"
+    videos = {
+        0: extrinsic_dir / "cam_0.mp4",
+        1: extrinsic_dir / "cam_1.mp4",
+    }
+    charuco = Charuco.from_toml(tmp_path / "charuco.toml")
+    tracker = CharucoTracker(charuco)
+
+    # Full 4-camera CSV loaded as FrameTimestamps should auto-subset to cameras 0 and 1
+    ts = FrameTimestamps.from_csv(extrinsic_dir / "timestamps.csv")
+    from_obj = extract_image_points_multicam(videos, tracker, frame_step=20, timestamps=ts, progress=None)
+    from_csv = extract_image_points_multicam(
+        videos, tracker, frame_step=20, timestamps=extrinsic_dir / "timestamps.csv", progress=None
+    )
+
+    assert set(from_obj.df["cam_id"].unique()) <= {0, 1}
+    assert len(from_obj.df) > 0
+    pd.testing.assert_frame_equal(
+        from_obj.df.sort_values(["sync_index", "cam_id", "keypoint_id"]).reset_index(drop=True),
+        from_csv.df.sort_values(["sync_index", "cam_id", "keypoint_id"]).reset_index(drop=True),
+    )
 
 
 def test_extract_image_points_multicam_inferred_timestamps(tmp_path: Path):

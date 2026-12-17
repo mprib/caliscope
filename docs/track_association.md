@@ -26,6 +26,7 @@ from caliscope import MODELS_DIR
 from caliscope.api import (
     BoxTracks,
     CameraArray,
+    FrameTimestamps,
     ImagePoints,
     ReidentificationEmbeddings,
     TrackAssociations,
@@ -34,7 +35,6 @@ from caliscope.api import (
     sample_keyframe_boxes,
     track_objects_and_keypoints,
 )
-from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.trackers.model_card import ModelCard, ReidentificationCard
 from caliscope.trackers.model_download import download_and_extract_model
 from caliscope.trackers.onnx_tracker import OnnxTracker
@@ -61,7 +61,7 @@ tracker: OnnxTracker = OnnxTracker(pose_card)
 encoder: ReidentificationEncoder = ReidentificationEncoder(encoder_card)
 
 # 1. Track every box and estimate its keypoints in one pass over the videos.
-timestamps: SynchronizedTimestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+timestamps: FrameTimestamps = FrameTimestamps.from_videos(VIDEOS, anchors={cam_id: 0 for cam_id in VIDEOS})
 boxes: BoxTracks
 points: ImagePoints
 boxes, points = track_objects_and_keypoints(

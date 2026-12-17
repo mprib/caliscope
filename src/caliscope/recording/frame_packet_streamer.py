@@ -1,28 +1,31 @@
 """Streamer for TrackedFrames from recorded video.
 
-FramePacketStreamer wraps a FrameSource and FrameTimestamps, adding threading,
-pub/sub broadcasting, and optional tracking. Forward-only: no seeking.
+FramePacketStreamer wraps a FrameSource and per-frame timing mapping, adding
+threading, pub/sub broadcasting, and optional tracking. Forward-only: no seeking.
 
 Notes:
 ------
-1. **last_frame_index uses minimum of timestamps and source**: FrameTimestamps
-   may have entries for frames that aren't actually accessible in the video
-   file. We use min(timestamps, source) to ensure we don't try to seek beyond
-   what's actually readable.
+1. **last_frame_index uses minimum of timestamps and source**: The timing
+   mapping may have entries for frames that aren't actually accessible in the
+   video file. We use min(timestamps, source) to ensure we don't try to read
+   beyond what's actually readable.
 """
 
 import logging
+import math
+from collections.abc import Mapping
 from pathlib import Path
 from queue import Queue
 from threading import Condition, Event, Lock, Thread
 from time import perf_counter, sleep
+from types import MappingProxyType
 from typing import Literal
 
 import numpy as np
 
+from caliscope.core.frame_timestamps import FrameTimestamps
 from caliscope.packets import PixelFormat, TrackedFrame
 from caliscope.recording.frame_source import FrameSource
-from caliscope.recording.frame_timestamps import FrameTimestamps
 from caliscope.task_manager.cancellation import CancellationToken
 from caliscope.task_manager.task_handle import TaskHandle
 from caliscope.tracker import Tracker
@@ -33,7 +36,7 @@ logger = logging.getLogger(__name__)
 class FramePacketStreamer:
     """Streams TrackedFrames from recorded video to subscriber queues.
 
-    Wraps FrameSource (video I/O) and FrameTimestamps (timing), adding:
+    Wraps FrameSource (video I/O) and per-frame timing (frame_times), adding:
     - Pub/sub broadcasting to multiple queues
     - Thread-safe subscriber management
     - Playback control (pause/unpause)
@@ -51,7 +54,7 @@ class FramePacketStreamer:
     def __init__(
         self,
         frame_source: FrameSource,
-        frame_timestamps: FrameTimestamps,
+        frame_times: Mapping[int, float],
         rotation_count: int = 0,
         tracker: Tracker | None = None,
         fps_target: float | None = None,
@@ -61,15 +64,20 @@ class FramePacketStreamer:
 
         Args:
             frame_source: Video I/O wrapper (provides frames).
-            frame_timestamps: Timing mapping (frame_index -> timestamp).
+            frame_times: Non-empty timing mapping (frame_index -> timestamp).
             rotation_count: Camera rotation (0, 1, 2, 3 for 0/90/180/270 degrees).
             tracker: Optional tracker for landmark detection.
             fps_target: Target playback FPS. None = unlimited (as fast as possible).
             end_behavior: What to do at last frame. "stop" broadcasts EOF and exits,
                 "pause" auto-pauses for interactive scrubbing.
         """
+        if not frame_times:
+            raise ValueError("frame_times must not be empty")
+
         self._frame_source = frame_source
-        self._frame_timestamps = frame_timestamps
+        self._frame_times: Mapping[int, float] = MappingProxyType(dict(frame_times))
+        self._start_frame_index = min(self._frame_times)
+        self._last_timestamp_index = max(self._frame_times)
         self._rotation_count = rotation_count
         self._tracker = tracker
         self._tracker_lock = Lock()  # Protect tracker swaps
@@ -91,7 +99,7 @@ class FramePacketStreamer:
         self._pause_event.clear()
 
         # Current position
-        self._frame_index = frame_timestamps.start_frame_index
+        self._frame_index = self._start_frame_index
         self._frame_time = 0.0
 
         # Thread management for play_video() convenience wrapper
@@ -120,17 +128,17 @@ class FramePacketStreamer:
     @property
     def start_frame_index(self) -> int:
         """First valid frame index."""
-        return self._frame_timestamps.start_frame_index
+        return self._start_frame_index
 
     @property
     def last_frame_index(self) -> int:
         """Last valid frame index (minimum of timestamps and source).
 
-        FrameTimestamps may have entries for frames that aren't actually
-        accessible in the video file. We use min() to ensure we don't try
-        to seek beyond what's actually readable.
+        The timing mapping may have entries for frames that aren't actually
+        accessible in the video file. We use min() to ensure we don't read
+        beyond what's actually readable.
         """
-        return min(self._frame_timestamps.last_frame_index, self._frame_source.last_frame_index)
+        return min(self._last_timestamp_index, self._frame_source.last_frame_index)
 
     @property
     def frame_index(self) -> int:
@@ -296,8 +304,6 @@ class FramePacketStreamer:
             current_frame: np.ndarray | None = None
 
             while not token.is_cancelled:
-                self._frame_time = self._frame_timestamps.get_time(self._frame_index)
-
                 if not self._wait_for_subscribers(token):
                     break
 
@@ -309,7 +315,7 @@ class FramePacketStreamer:
                 current_pixel_format = PixelFormat.BGR
                 if raw is not None:
                     self._frame_index = raw.frame_index
-                    self._frame_time = raw.frame_time
+                    self._frame_time = self._frame_times.get(raw.frame_index, raw.frame_time)
                     current_frame = raw.frame
                     current_pixel_format = raw.pixel_format
                 else:
@@ -403,18 +409,27 @@ def create_streamer(
     Returns:
         Configured FramePacketStreamer ready to start().
     """
-    frame_source = FrameSource.from_path(video_path, cam_id, pixel_format=pixel_format)
-
+    frame_times: Mapping[int, float] | None = None
     if timestamps_path is not None and timestamps_path.exists():
-        frame_timestamps = FrameTimestamps.from_csv(timestamps_path, cam_id)
-    else:
-        frame_timestamps = FrameTimestamps.inferred(frame_source.fps, frame_source.frame_count)
+        frame_times = FrameTimestamps.from_csv(timestamps_path).frame_times_for(cam_id)
 
-    return FramePacketStreamer(
-        frame_source=frame_source,
-        frame_timestamps=frame_timestamps,
-        rotation_count=rotation_count,
-        tracker=tracker,
-        fps_target=fps_target,
-        end_behavior=end_behavior,
-    )
+    frame_source = FrameSource.from_path(video_path, cam_id, pixel_format=pixel_format)
+    try:
+        if frame_times is None:
+            if frame_source.frame_count <= 0:
+                raise ValueError(f"Could not determine frame count for cam_{cam_id}")
+            if not math.isfinite(frame_source.fps) or frame_source.fps <= 0:
+                raise ValueError(f"Could not determine frame rate for cam_{cam_id}")
+            frame_times = {i: i / frame_source.fps for i in range(frame_source.frame_count)}
+
+        return FramePacketStreamer(
+            frame_source=frame_source,
+            frame_times=frame_times,
+            rotation_count=rotation_count,
+            tracker=tracker,
+            fps_target=fps_target,
+            end_behavior=end_behavior,
+        )
+    except BaseException:
+        frame_source.close()
+        raise

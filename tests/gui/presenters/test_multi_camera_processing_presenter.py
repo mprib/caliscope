@@ -115,6 +115,24 @@ class TestProcessingControl:
         presenter.start_processing()
         assert fake_task_manager.submitted == []
 
+    @pytest.mark.parametrize(
+        "exc",
+        [ValueError("Incompatible timestamps"), FileNotFoundError("Missing timestamps.csv")],
+    )
+    def test_timestamp_failure_emits_failed_and_stays_ready(self, ready_presenter, fake_task_manager, monkeypatch, exc):
+        monkeypatch.setattr(
+            "caliscope.gui.presenters.multi_camera_processing_presenter.SynchronizedTimestamps.from_video_set",
+            lambda _vs, _cam_ids: (_ for _ in ()).throw(exc),
+        )
+        failures: list[str] = []
+        ready_presenter.processing_failed.connect(failures.append)
+
+        ready_presenter.start_processing()
+
+        assert fake_task_manager.handles(PROCESSING) == []
+        assert ready_presenter.state == MultiCameraProcessingState.READY
+        assert failures == [str(exc)]
+
     @pytest.mark.parametrize("stop", ["cancel_processing", "cleanup"])
     def test_stopping_cancels_running_task(self, ready_presenter, fake_task_manager, stop):
         ready_presenter.start_processing()

@@ -31,6 +31,7 @@ from caliscope.api import (
     Charuco,
     CharucoTracker,
     ConstraintSet,
+    FrameTimestamps,
     ImagePoints,
     IntrinsicCalibrationOutput,
     Stature,
@@ -163,11 +164,24 @@ It aligns frames by timestamp and tracks the aligned frames.
 The result is a single `ImagePoints` DataFrame with observations from all cameras.
 See [Point tables](#point-tables) for its columns.
 
-If your cameras were not hardware-synchronized, pass a timestamps file:
+If your cameras were not hardware-synchronized, pass a timestamps CSV path or a `FrameTimestamps` object:
 
 ```python
 ext_points = extract_image_points_multicam(extrinsic_videos, tracker, timestamps="timestamps.csv", frame_step=3)
 ```
+
+Omit `timestamps` when all videos start at the same instant with constant frame rates.
+Caliscope then assigns frame `i` timestamp `i / fps` from each video's reported frame rate.
+
+### Frame timestamps
+
+Multi-camera extraction and tracking functions (`extract_image_points_multicam`, `track_objects`, `track_objects_and_keypoints`) accept `timestamps` as a `FrameTimestamps` object, a CSV path, or `None`.
+Build or transform timing explicitly with `FrameTimestamps`:
+
+- `FrameTimestamps.from_csv(path)` loads `cam_id` and `frame_time` columns, assigning decoded frame indices `0..N-1` per camera in row order.
+- `FrameTimestamps.from_videos(videos, anchors=..., fps=...)` builds constant-interval timing `(i - anchor) / fps` when one frame per camera marks a shared event or reported video frame rates are inexact.
+- `ts.shifted({cam_id: seconds})` returns a new `FrameTimestamps` with per-camera time offsets added (positive shifts move a camera's frames later).
+- `ts.select(cam_ids)` restricts timing to selected cameras, and `ts.to_csv(path)` saves canonical `(cam_id, frame_time)` timestamps.
 
 `frame_step` works on time-aligned moments, not raw frames.
 `frame_step=10` processes every 10th synchronized moment.
@@ -422,10 +436,9 @@ Its directory stays a self-contained snapshot of the calibration, not a mix of s
 For human recordings, you can select one person's box track before estimating keypoints:
 
 ```python
-from caliscope.api import BoxTracks, ImagePoints, track_objects_and_keypoints
-from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+from caliscope.api import BoxTracks, FrameTimestamps, ImagePoints, track_objects_and_keypoints
 
-timestamps: SynchronizedTimestamps = SynchronizedTimestamps.from_anchor_frames(videos, {cam_id: 0 for cam_id in videos})
+timestamps: FrameTimestamps = FrameTimestamps.from_videos(videos, anchors={cam_id: 0 for cam_id in videos})
 box_tracks: BoxTracks
 all_points: ImagePoints
 box_tracks, all_points = track_objects_and_keypoints(
@@ -457,12 +470,13 @@ image_points: ImagePoints = estimate_keypoints(
 ```
 
 `BoxTracks` stores observed boxes, camera-local track IDs, source frame indices, image dimensions and inference rotations.
-The supplied `SynchronizedTimestamps` object determines `sync_index` and `frame_time`.
+The `timestamps` argument determines `sync_index` and `frame_time`.
+Pass a `FrameTimestamps` object, a path to a timestamps CSV, or omit it (`timestamps=None`) to infer frame-0 constant-interval timestamps from each video's reported frame rate.
 `frame_index` remains the decoded source-frame index.
-With `from_anchor_frames`, a frame's time is `(frame_index - anchor_frame) / FPS` for its camera.
+With `FrameTimestamps.from_videos(videos, anchors=...)`, frame `i` gets timestamp `(i - anchors[cam_id]) / fps`.
 Frames before the anchor have negative times.
 Choose anchors known to show the same instant across cameras.
-This workflow does not infer timing offsets or normalize video durations.
+This workflow does not infer timing offsets or stretch video durations.
 `primary_tracks` keeps the track whose boxes cover the most image area in each camera, counting each pixel once, and gives its boxes `object_id` 0.
 It assumes the largest track in every camera shows the same person and does not check that across cameras.
 Filtering returns a new container, leaving the original available for inspection.

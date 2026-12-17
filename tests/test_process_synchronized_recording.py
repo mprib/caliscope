@@ -10,6 +10,7 @@ import pytest
 
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.charuco import Charuco
+from caliscope.core.frame_timestamps import FrameTimestamps
 from caliscope.core.process_synchronized_recording import (
     FrameData,
     get_initial_thumbnails,
@@ -41,7 +42,7 @@ def tracker():
 @pytest.fixture
 def synced_timestamps():
     """Load SynchronizedTimestamps from test session."""
-    return SynchronizedTimestamps.from_csv(RECORDING_DIR)
+    return SynchronizedTimestamps(FrameTimestamps.from_csv(RECORDING_DIR / "timestamps.csv"))
 
 
 @pytest.fixture
@@ -233,7 +234,7 @@ if __name__ == "__main__":
     cams = camera_array.cameras
     charuco = Charuco.from_toml(TEST_SESSION / "charuco.toml")
     trk = CharucoTracker(charuco)
-    synced = SynchronizedTimestamps.from_csv(RECORDING_DIR)
+    synced = SynchronizedTimestamps(FrameTimestamps.from_csv(RECORDING_DIR / "timestamps.csv"))
 
     # Run a basic test
     print("Testing process_synchronized_recording...")

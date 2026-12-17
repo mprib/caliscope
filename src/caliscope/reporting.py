@@ -86,14 +86,13 @@ class RichProgressBar:
         self._lock = threading.Lock()
 
     def __enter__(self) -> RichProgressBar:
-        self._print_label_if_needed()
-        self._progress.start()
-        self._started = True
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self._progress.stop()
-        self._started = False
+        with self._lock:
+            if self._started:
+                self._progress.stop()
+                self._started = False
 
     def _print_label_if_needed(self) -> None:
         if self._label and not self._label_printed and not self._disable:

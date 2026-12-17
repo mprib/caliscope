@@ -66,9 +66,9 @@ Lower `margin_px` (or pass `0`) if a camera frames the subject tightly near the 
 The generic `extract_image_points_multicam` entry point remains available; with a detector-backed ONNX tracker, it chooses the largest box independently in each frame.
 
 Each video needs the same camera ID it had during intrinsic calibration.
-Choose the alignment policy by building a `SynchronizedTimestamps` object and passing it to `track_objects_and_keypoints` (or `track_objects`).
-`SynchronizedTimestamps.from_anchor_frames` takes one frame per camera known to show the same instant, and assumes each camera has a constant frame interval.
-`SynchronizedTimestamps.from_csv_path` uses per-frame timestamps, and `SynchronizedTimestamps.from_video_paths` assumes the videos start and stop together.
+Supply capture timing through the `timestamps` argument to `track_objects_and_keypoints` (or `track_objects`).
+Omit `timestamps` when all videos start on the same instant at constant frame rates.
+Pass a `timestamps.csv` path for per-frame timestamps, or build a `FrameTimestamps` object with `FrameTimestamps.from_videos(videos, anchors=...)` when one frame per camera is known to show the same instant.
 The tracking workflow does not infer timing offsets from body motion.
 The generic [multicamera extraction workflow](scripting.md#step-4-extract-time-aligned-points-for-extrinsic-calibration) still supports timestamp-based synchronization.
 
@@ -92,13 +92,13 @@ from caliscope.api import (
     CalibrationRun,
     CameraArray,
     CaptureVolume,
+    FrameTimestamps,
     ImagePoints,
     VerticalEstimate,
     calibrate_extrinsics,
     estimate_vertical,
     track_objects_and_keypoints,
 )
-from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.reporting import print_extrinsic_report
 from caliscope.trackers.model_card import ModelCard
 from caliscope.trackers.model_download import download_and_extract_model
@@ -126,7 +126,7 @@ tracker: OnnxTracker = OnnxTracker(card)
 # Detect, track, and estimate keypoints in one pass over the videos.
 # Drop border-clipped boxes (24 px default), keep the primary person, and select their keypoints in memory.
 cameras: CameraArray = CameraArray.from_toml(CAMERA_ARRAY_TOML)
-timestamps: SynchronizedTimestamps = SynchronizedTimestamps.from_anchor_frames(VIDEOS, {cam_id: 0 for cam_id in VIDEOS})
+timestamps: FrameTimestamps = FrameTimestamps.from_videos(VIDEOS, anchors={cam_id: 0 for cam_id in VIDEOS})
 box_tracks: BoxTracks
 all_points: ImagePoints
 box_tracks, all_points = track_objects_and_keypoints(

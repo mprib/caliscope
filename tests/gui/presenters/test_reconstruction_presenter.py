@@ -481,10 +481,14 @@ class TestStartReconstruction:
         assert fake_task_manager.submitted == []
         assert presenter.selected_recording_is_ready is False
 
+    @pytest.mark.parametrize(
+        "exc",
+        [ValueError("Timestamp data is incompatible"), FileNotFoundError("timestamps.csv not found")],
+    )
     def test_timestamp_failure_creates_no_tracker_output_or_task(
-        self, presenter, recording, fake_task_manager, finish_check, registered_tracker, monkeypatch
+        self, presenter, recording, fake_task_manager, finish_check, registered_tracker, monkeypatch, exc
     ):
-        load_timestamps = MagicMock(side_effect=ValueError("Timestamp data is incompatible"))
+        load_timestamps = MagicMock(side_effect=exc)
         create_tracker = MagicMock()
         monkeypatch.setattr(
             "caliscope.gui.presenters.reconstruction_presenter.SynchronizedTimestamps.from_video_set",

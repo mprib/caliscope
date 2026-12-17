@@ -49,6 +49,7 @@ from caliscope.api import (
     CalibrationError,
     CameraArray,
     CameraData,
+    FrameTimestamps,
     associate_tracks,
     calibrate_extrinsics,
     estimate_vertical,
@@ -58,7 +59,6 @@ from caliscope.api import (
 )
 from caliscope.estimators.model_store import ensure_model
 from caliscope.estimators.vertical import GEOCALIB_FIELDS_SPEC
-from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.reporting import print_extrinsic_report, rich_download_progress
 from caliscope.trackers.model_card import ModelCard, ReidentificationCard
 from caliscope.trackers.model_download import download_and_extract_model
@@ -721,7 +721,7 @@ def _run_demo(args: argparse.Namespace) -> None:
 
     print(f"[2/6] Detecting, tracking, and estimating 2D pose (frame_step={args.frame_step})...", flush=True)
     t0 = time.perf_counter()
-    timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {c: 0 for c in videos})
+    timestamps = FrameTimestamps.from_videos(videos, anchors={c: 0 for c in videos})
     boxes, points = track_objects_and_keypoints(
         videos,
         tracker.detector,

@@ -18,11 +18,11 @@ from caliscope.core.object_tracking import (
     track_objects,
     track_objects_and_keypoints,
 )
+from caliscope.core.frame_timestamps import FrameTimestamps
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.reidentification_embeddings import ReidentificationEmbeddings
 from caliscope.core.track_association import associate_tracks
 from caliscope.packets import PixelFormat
-from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 
 
 def _box_row(
@@ -226,7 +226,7 @@ def test_track_objects_and_keypoints_parity_with_two_pass(tmp_path: Path, rotati
     v0 = _write_synthetic_video(tmp_path / "cam_0.mp4", n_frames=10, gop_size=5)
     v1 = _write_synthetic_video(tmp_path / "cam_1.mp4", n_frames=10, gop_size=5)
     videos = {0: v0, 1: v1}
-    timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {0: 0, 1: 0})
+    timestamps = FrameTimestamps.from_videos(videos)
     detector = _FakeDetector()
     tracker = _FakeKeypointTracker()
     rotations = {0: rotation_count, 1: 0}
@@ -270,7 +270,7 @@ def test_track_objects_and_keypoints_parity_with_two_pass(tmp_path: Path, rotati
 def test_track_objects_and_keypoints_guards(tmp_path: Path) -> None:
     v0 = _write_synthetic_video(tmp_path / "cam_0.mp4", n_frames=5, gop_size=5)
     videos = {0: v0}
-    timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {0: 0})
+    timestamps = FrameTimestamps.from_videos(videos)
 
     with pytest.raises(ValueError, match="detector must not be None"):
         track_objects_and_keypoints(

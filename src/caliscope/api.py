@@ -71,6 +71,7 @@ from caliscope.core.box_tracks import BoxTracks
 from caliscope.core.charuco import Charuco
 from caliscope.core.chessboard import Chessboard
 from caliscope.core.constraints import ConstraintSet
+from caliscope.core.frame_timestamps import FrameTimestamps, _validate_cam_id, resolve_frame_timestamps
 from caliscope.estimators.vertical import (
     GEOCALIB_FIELDS_SPEC,
     VerticalEstimate,
@@ -89,7 +90,6 @@ from caliscope.trackers.chessboard_tracker import ChessboardTracker
 
 if TYPE_CHECKING:
     from caliscope.progress import ProgressCallback
-    from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
     from caliscope.task_manager.cancellation import CancellationToken
 
 # Sentinel meaning "create a RichProgressBar automatically for this call".
@@ -133,6 +133,7 @@ __all__ = [
     # Domain classes
     "CameraData",
     "CameraArray",
+    "FrameTimestamps",
     "ImagePoints",
     "WorldPoints",
     "BoxTracks",
@@ -174,16 +175,17 @@ def track_objects(
     videos: Mapping[int, Path | str],
     detector: Any,
     *,
-    timestamps: SynchronizedTimestamps,
+    timestamps: FrameTimestamps | Path | str | None = None,
     frame_step: int = 1,
     rotation_counts: Mapping[int, int] | None = None,
     progress: ProgressCallback | None = _AUTO,
 ) -> BoxTracks:
     """Detect and track every box the detector returns at sampled synchronized moments.
 
-    ``timestamps`` sets the alignment policy, for example through
-    ``SynchronizedTimestamps.from_anchor_frames``. ``frame_step`` counts
-    synchronized moments. Boxes are returned in original video pixels.
+    ``timestamps`` provides per-camera capture timing as a ``FrameTimestamps``
+    instance, a path to a timestamps CSV file, or ``None`` (which infers
+    frame-0 constant-interval timestamps from video metadata). ``frame_step``
+    counts synchronized moments. Boxes are returned in original video pixels.
 
     Every returned box is unlinked: its object_id is negative and unique per
     camera and track, numbered -1, -2, ... over the (cam_id, track_id) pairs in
@@ -210,8 +212,8 @@ def track_objects_and_keypoints(
     detector: Any,
     keypoint_tracker: Any,
     *,
-    timestamps: SynchronizedTimestamps,
     min_confidence: float,
+    timestamps: FrameTimestamps | Path | str | None = None,
     frame_step: int = 1,
     rotation_counts: Mapping[int, int] | None = None,
     progress: ProgressCallback | None = _AUTO,
@@ -222,6 +224,10 @@ def track_objects_and_keypoints(
     tracking, and pose estimation in a single pass avoids decoding the videos
     again for calibration, track association, and triangulation; filter and
     relabel the returned points in memory with ``points.filter_to_boxes(subset)``.
+
+    ``timestamps`` provides per-camera capture timing as a ``FrameTimestamps``
+    instance, a path to a timestamps CSV file, or ``None`` (which infers
+    frame-0 constant-interval timestamps from video metadata).
 
     Both ``boxes`` and ``points`` carry matching unlinked negative
     ``object_id``s per ``(cam_id, track_id)``.
@@ -399,7 +405,9 @@ def extract_image_points(
     """Extract 2D landmark observations from a single camera video.
 
     Opens the video with PyAV, runs the tracker frame-by-frame, and assembles
-    results into a validated ImagePoints DataFrame.
+    results into a validated ImagePoints DataFrame. The ``frame_time`` column
+    holds PyAV container presentation timestamps (PTS) for the single file,
+    whereas multi-camera functions stamp ``frame_time`` from ``FrameTimestamps``.
 
     Args:
         video_path: Path to the video file.
@@ -467,6 +475,7 @@ def extract_image_points(
                     row = {
                         "sync_index": [raw.frame_index] * n,
                         "cam_id": [cam_id] * n,
+                        "frame_index": [raw.frame_index] * n,
                         "frame_time": [raw.frame_time] * n,
                         "object_id": point_packet.object_id.tolist(),
                         "keypoint_id": point_packet.keypoint_id.tolist(),
@@ -508,7 +517,7 @@ def extract_image_points_multicam(
     tracker: Tracker,
     *,
     frame_step: int = 1,
-    timestamps: Path | str | None = None,
+    timestamps: FrameTimestamps | Path | str | None = None,
     rotation_counts: Mapping[int, int] | None = None,
     progress: ProgressCallback | None = _AUTO,
 ) -> ImagePoints:
@@ -531,11 +540,12 @@ def extract_image_points_multicam(
             Operates on sync indices, not raw frame indices. For example,
             frame_step=5 processes sync indices 0, 5, 10, ... regardless of
             which raw frame index each camera uses for that sync index.
-        timestamps: Optional path to a timestamps CSV file. The CSV must have
-            columns ``cam_id`` and ``frame_time`` (one row per frame per camera).
-            If omitted, timestamps are inferred from video metadata (FPS and
-            frame count). Providing a CSV is recommended for recordings where
-            cameras did not start at exactly the same time.
+        timestamps: Per-camera capture timing as a ``FrameTimestamps`` instance,
+            a path to a timestamps CSV file (columns ``cam_id`` and
+            ``frame_time``), or ``None``. When omitted, frame-0 constant-interval
+            timestamps are inferred from video metadata. Providing a CSV or
+            ``FrameTimestamps.from_videos(..., anchors=...)`` is recommended when
+            cameras did not start at the same instant.
         rotation_counts: Optional cam_id to quarter-turn mapping, matching
             ``CameraData.rotation_count``. Cameras left out default to 0. See
             ``extract_image_points`` for what rotation does and does not change.
@@ -552,7 +562,9 @@ def extract_image_points_multicam(
     Raises:
         CalibrationError: If no landmarks detected across all videos.
         FileNotFoundError: If any video paths (or the timestamps CSV) do not exist.
-        ValueError: If frame_step < 1.
+        ValueError: If frame_step < 1, videos is empty, or timestamps do not
+            cover all active cameras.
+        TypeError: If timestamps has an unsupported type.
     """
     import concurrent.futures
     import pandas as pd
@@ -565,8 +577,14 @@ def extract_image_points_multicam(
     if frame_step < 1:
         raise ValueError(f"frame_step must be >= 1, got {frame_step}")
 
-    # Normalize all video paths upfront
-    video_paths: dict[int, Path] = {cam_id: Path(p) for cam_id, p in videos.items()}
+    if not videos:
+        raise ValueError("No video paths provided")
+
+    # Normalize and validate all camera IDs and video paths upfront
+    video_paths: dict[int, Path] = {}
+    for raw_cam_id, raw_path in videos.items():
+        cam_id = _validate_cam_id(raw_cam_id)
+        video_paths[cam_id] = Path(raw_path)
     rotations: Mapping[int, int] = rotation_counts or {}
 
     # Validate all video paths at once
@@ -575,17 +593,14 @@ def extract_image_points_multicam(
         detail = "\n".join(f"  cam {cid}: {p}" for cid, p in missing.items())
         raise FileNotFoundError(f"Video files not found:\n{detail}")
 
+    resolved_timestamps = resolve_frame_timestamps(video_paths, timestamps)
+    synced = SynchronizedTimestamps(resolved_timestamps)
+
     # Cameras decode concurrently; split the core budget so their multi-threaded
     # decoders share cores instead of oversubscribing and thrashing.
     max_workers, decode_threads = camera_thread_budget(len(video_paths))
 
     with _auto_progress(progress) as progress:
-        # Build sync mapping
-        if timestamps is not None:
-            synced = SynchronizedTimestamps.from_csv_path(Path(timestamps))
-        else:
-            synced = SynchronizedTimestamps.from_video_paths(video_paths)
-
         # Select sync indices honoring frame_step
         selected_sync_indices = synced.sync_indices[::frame_step]
 

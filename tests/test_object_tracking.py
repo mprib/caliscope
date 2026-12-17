@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from caliscope.api import track_objects as public_track_objects
+from caliscope.api import FrameTimestamps, track_objects as public_track_objects
 from caliscope.core import object_tracking
 from caliscope.core.box_tracks import BoxTracks
 from caliscope.core.object_tracking import (
@@ -14,8 +14,7 @@ from caliscope.core.object_tracking import (
     _unrotate_box,
     estimate_keypoints,
 )
-from caliscope.recording import synchronized_timestamps
-from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
+from caliscope.recording import video_utils
 
 
 def _box_tracks(rows: list[dict]) -> BoxTracks:
@@ -154,9 +153,9 @@ def test_track_objects_numbers_unlinked_objects_by_camera_and_track(tmp_path, mo
     videos = {5: tmp_path / "cam_5.mp4", 2: tmp_path / "cam_2.mp4"}
     for video in videos.values():
         video.touch()
-    monkeypatch.setattr(synchronized_timestamps, "read_video_properties", lambda _path: {"fps": 10.0, "frame_count": 1})
+    monkeypatch.setattr(video_utils, "read_video_properties", lambda _path: {"fps": 10.0, "frame_count": 1})
     monkeypatch.setattr(object_tracking, "FrameSource", _Source)
-    timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {5: 0, 2: 0})
+    timestamps = FrameTimestamps.from_videos(videos)
 
     tracks = object_tracking.track_objects(videos, _Detector(), timestamps=timestamps).df
 
@@ -210,9 +209,9 @@ def test_track_objects_records_source_coordinates_and_frame_metadata(tmp_path, m
     video = tmp_path / "cam_0.mp4"
     video.touch()
     detector = _Detector()
-    monkeypatch.setattr(synchronized_timestamps, "read_video_properties", lambda _path: {"fps": 4.0, "frame_count": 5})
+    monkeypatch.setattr(video_utils, "read_video_properties", lambda _path: {"fps": 4.0, "frame_count": 5})
     monkeypatch.setattr(object_tracking, "FrameSource", _Source)
-    timestamps = SynchronizedTimestamps.from_anchor_frames({0: video}, {0: 0})
+    timestamps = FrameTimestamps.from_videos({0: video})
 
     tracks = object_tracking.track_objects({0: video}, detector, timestamps=timestamps, rotation_counts={0: 1}).df
 
@@ -255,9 +254,9 @@ def test_track_objects_leaves_a_length_difference_at_the_end(tmp_path, monkeypat
         videos[0]: {"fps": 10.0, "frame_count": 5},
         videos[1]: {"fps": 10.0, "frame_count": 3},
     }
-    monkeypatch.setattr(synchronized_timestamps, "read_video_properties", properties.__getitem__)
+    monkeypatch.setattr(video_utils, "read_video_properties", properties.__getitem__)
     monkeypatch.setattr(object_tracking, "FrameSource", _Source)
-    timestamps = SynchronizedTimestamps.from_anchor_frames(videos, {0: 0, 1: 0})
+    timestamps = FrameTimestamps.from_videos(videos)
 
     tracks = public_track_objects(videos, _Detector(), timestamps=timestamps, frame_step=2, progress=None).df
 
@@ -272,8 +271,8 @@ def test_track_objects_rejects_a_camera_absent_from_timestamps(tmp_path, monkeyp
     video_0, video_1 = tmp_path / "cam_0.mp4", tmp_path / "cam_1.mp4"
     video_0.touch()
     video_1.touch()
-    monkeypatch.setattr(synchronized_timestamps, "read_video_properties", lambda _path: {"fps": 10.0, "frame_count": 3})
-    timestamps = SynchronizedTimestamps.from_anchor_frames({0: video_0}, {0: 0})
+    monkeypatch.setattr(video_utils, "read_video_properties", lambda _path: {"fps": 10.0, "frame_count": 3})
+    timestamps = FrameTimestamps.from_videos({0: video_0})
 
     with pytest.raises(ValueError, match="no entry for cameras"):
         public_track_objects({0: video_0, 1: video_1}, object(), timestamps=timestamps, progress=None)
@@ -344,3 +343,40 @@ def test_keypoint_estimation_rejects_changed_source_geometry(tmp_path, monkeypat
 
     with pytest.raises(ValueError, match="image dimensions"):
         estimate_keypoints({0: video}, _KeypointTracker(), _box_tracks([_row()]), min_confidence=0)
+
+
+def test_track_objects_accepts_none_and_csv_path_timestamps(tmp_path, monkeypatch):
+    class _Source:
+        def __init__(self, wanted_indices):
+            self._frames = iter(sorted(wanted_indices))
+
+        @classmethod
+        def from_path(cls, *_args, wanted_indices, **_kwargs):
+            return cls(wanted_indices)
+
+        def next_frame(self):
+            try:
+                frame_index = next(self._frames)
+            except StopIteration:
+                return None
+            return type("Raw", (), {"frame_index": frame_index, "frame": np.zeros((20, 30, 3), dtype=np.uint8)})()
+
+        def close(self):
+            pass
+
+    class _Detector:
+        def detect(self, _frame, min_score=None):
+            return np.array([[1, 2, 10, 12]], dtype=np.float32), np.array([0.9], dtype=np.float32)
+
+    video = tmp_path / "cam_0.mp4"
+    video.touch()
+    monkeypatch.setattr(video_utils, "read_video_properties", lambda _path: {"fps": 10.0, "frame_count": 3})
+    monkeypatch.setattr(object_tracking, "FrameSource", _Source)
+
+    from_none = public_track_objects({0: video}, _Detector(), progress=None).df
+    assert from_none["frame_time"].tolist() == pytest.approx([0.0, 0.1, 0.2])
+
+    csv_path = tmp_path / "timestamps.csv"
+    FrameTimestamps._from_mapping({0: [5.0, 5.2, 5.4]}).to_csv(csv_path)
+    from_csv = public_track_objects({0: video}, _Detector(), timestamps=csv_path, progress=None).df
+    assert from_csv["frame_time"].tolist() == pytest.approx([5.0, 5.2, 5.4])

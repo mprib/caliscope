@@ -741,8 +741,8 @@ class ReconstructionPresenter(QObject):
 
         try:
             synced_timestamps = SynchronizedTimestamps.from_video_set(video_set, cam_ids)
-        except ValueError as e:
-            # Incompatible videos: reject cleanly, stay out of RECONSTRUCTING.
+        except (ValueError, FileNotFoundError) as e:
+            # Incompatible or missing files: reject cleanly, stay out of RECONSTRUCTING.
             logger.error(f"Cannot load timestamps: {e}")
             self._last_error = str(e)
             self._emit_state_changed()

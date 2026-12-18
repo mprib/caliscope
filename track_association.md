@@ -1,0 +1,159 @@
+# Cross-Camera Track Association
+
+Person tracking gives each person a track ID that is local to one camera.
+Track 3 in camera 0 and track 1 in camera 2 may be the same person, and nothing in the tracks says so.
+`associate_tracks` decides which tracks in different cameras show the same person and gives each person one `object_id` across the rig.
+
+It needs cameras with extrinsics.
+To calibrate from a single walking subject first, see [Pose-Based Calibration](pose_based_calibration.md).
+
+## Run it
+
+Three models take part.
+A detector finds person boxes, a pose model finds keypoints inside a box, and a re-identification encoder turns a box crop into a vector that is similar for crops of the same person.
+Install ONNX Runtime with `pip install "caliscope[tracking]"`.
+
+```python
+from importlib.resources import files
+from pathlib import Path
+
+from caliscope import MODELS_DIR
+from caliscope.api import (
+    BoxTracks,
+    CameraArray,
+    FrameTimestamps,
+    ImagePoints,
+    ReidentificationEmbeddings,
+    TrackAssociations,
+    associate_tracks,
+    extract_reidentification_embeddings,
+    sample_keyframe_boxes,
+    track_objects_and_keypoints,
+)
+from caliscope.trackers.model_card import ModelCard, ReidentificationCard
+from caliscope.trackers.model_download import download_and_extract_model
+from caliscope.trackers.onnx_tracker import OnnxTracker
+from caliscope.trackers.reidentification_encoder import ReidentificationEncoder
+
+VIDEOS: dict[int, Path] = {
+    0: Path("recording/cam_0.mp4"),
+    1: Path("recording/cam_1.mp4"),
+    2: Path("recording/cam_2.mp4"),
+}
+cameras: CameraArray = CameraArray.from_toml("capture_volume/camera_array.toml")  # intrinsics and extrinsics
+EDGE_MARGIN_PX = 24
+
+# Load the three models, downloading any that are missing.
+card_dir = Path(str(files("caliscope.trackers.model_cards")))
+pose_card: ModelCard = ModelCard.from_toml(card_dir / "rtmpose_l_halpe26.toml", models_dir=MODELS_DIR)
+encoder_card: ReidentificationCard = ReidentificationCard.from_toml(
+    card_dir / "osnet_ain_x1_0_msmt17.toml", models_dir=MODELS_DIR
+)
+for card in (*pose_card.missing_downloads, encoder_card):
+    if not card.onnx_exists:
+        download_and_extract_model(card, MODELS_DIR)
+tracker: OnnxTracker = OnnxTracker(pose_card)
+assert tracker.detector is not None  # Halpe26 cards include a person detector
+encoder: ReidentificationEncoder = ReidentificationEncoder(encoder_card)
+
+# 1. Track every box and estimate its keypoints in one pass over the videos.
+timestamps: FrameTimestamps = FrameTimestamps.from_videos(VIDEOS, anchors={cam_id: 0 for cam_id in VIDEOS})
+boxes: BoxTracks
+points: ImagePoints
+boxes, points = track_objects_and_keypoints(
+    VIDEOS,
+    tracker.detector,
+    tracker,
+    timestamps=timestamps,
+    frame_step=1,
+    min_confidence=pose_card.confidence_threshold,
+)
+
+# 2. Select sampled keypoints in memory and extract re-identification embeddings near keyframes.
+sampled: BoxTracks = boxes.sample_for_association()
+sample_points: ImagePoints = points.filter_to_boxes(sampled)
+reid_boxes: BoxTracks = sample_keyframe_boxes(VIDEOS, boxes)
+embeddings: ReidentificationEmbeddings = extract_reidentification_embeddings(VIDEOS, encoder, reid_boxes)
+
+# 3. Decide which tracks are the same person.
+associations: TrackAssociations = associate_tracks(sample_points, cameras, boxes, embeddings)
+print(associations.linked)
+print(associations.unresolved)
+
+# 4. Keep and relabel keypoints for every linked person in memory.
+linked_boxes: BoxTracks = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=EDGE_MARGIN_PX)
+linked_points: ImagePoints = points.filter_to_boxes(linked_boxes)
+```
+
+Association uses `sample_points` to decide cross-camera links.
+`linked_points` holds all retained keypoints for linked tracks, including frames outside the association sample, with the same `object_id` in every camera.
+It excludes boxes at or within 24 px of the image edge, keypoints below the pose card's confidence threshold, and tracks that were not linked.
+Object 0 is the person whose boxes cover the most image area, summed across cameras.
+
+`track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.filter_to_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
+`sample_keyframe_boxes` chooses boxes near video keyframes so `extract_reidentification_embeddings` can seek directly to those frames instead of decoding every frame again.
+These boxes need not match the association sample, because re-identification uses one mean embedding per track.
+Use `track_objects` or `estimate_keypoints` when you need only one stage.
+
+## Read the result
+
+`associate_tracks` returns a `TrackAssociations` with four tables.
+
+| Table | One row per | What it tells you |
+|---|---|---|
+| `linked` | linked track | Its `object_id`, the number of sampled moments at which it matched another track of that object, and the share of its chances to match that did match |
+| `unresolved` | track that was not linked | The reason |
+| `pair_evidence` | pair of tracks seen together in different cameras | The sampled moments both were seen at, and how many of those matched |
+| `objects` | linked object | The median box score (`detector_score`) and median sampled keypoint confidence (`keypoint_confidence`) |
+
+Every track appears once, in `linked` or in `unresolved`.
+The reasons in `unresolved` are:
+
+- `no keypoints sampled`: the track had no keypoints at the sampled moments.
+- `camera has no extrinsics`: the track's camera is not posed.
+- `matched no track in another camera`: nothing in another camera agreed with it.
+- `conflicts with track N in the same camera`: this track and track N overlap in time and both fit the same person, so neither is linked.
+- `too few shared moments to join object N`: it matched an object, but at fewer than three shared moments.
+
+Save and reload the result with `associations.to_toml(path)` and `TrackAssociations.from_toml(path)`.
+`BoxTracks` and `ImagePoints` have `to_csv` and `from_csv`, and the embeddings have `to_npz` and `from_npz`, so you can keep any stage and rerun the ones after it.
+
+## How it decides
+
+The decision has two stages.
+
+**At each sampled moment**, the boxes of all cameras are matched with the method of Dong et al. (2019), Section 3.2.
+Pairs of boxes from different cameras with at least three shared keypoints get a geometric affinity.
+It asks whether the keypoints of each box lie near the epipolar lines of the other box's keypoints.
+When both tracks have mean embeddings, Caliscope maps their cosine similarity to a re-identification affinity and combines the two scores.
+The combined affinity is the geometric mean of the two, so a pair that fails the geometry cannot match however alike the crops look.
+Pairs with a missing embedding use geometry alone.
+The method then finds the set of matches that agrees around every loop of cameras: if box A matches B and B matches C, then A matches C.
+If the matches put two boxes from the same camera in one group, those two boxes stay unmatched at that moment.
+
+**Across moments**, each pair's score is its matching rate among sampled moments with at least three shared keypoints.
+A pair that matched at more than half of them counts toward a link, and a pair that matched at fewer counts against it.
+A pair seen together at fewer than three moments counts for nothing.
+Tracks are then merged into objects while the scores between them are positive on balance, taking the clearest merge first.
+Two tracks that overlap in time in one camera never join the same object.
+When two such tracks fit an object about equally well, both stay unresolved.
+
+## The re-identification model
+
+The packaged encoder is OSNet-AIN x1.0 (Zhou et al., 2021), trained by its authors on the MSMT17 person re-identification dataset (Wei et al., 2018) and published with the [Torchreid](https://github.com/KaiyangZhou/deep-person-reid) library under the MIT license.
+Caliscope downloads an [ONNX export](https://huggingface.co/mprib/osnet-ain-x1-0-msmt17-onnx) of the [original weights](https://huggingface.co/kaiyangzhou/osnet).
+
+It is trained on people.
+An embedding only supports asking whether two crops show the same individual within one recording.
+It does not say who anyone is.
+
+`ReidentificationEncoder` is passed in as an argument, so you can supply another object with an `encode(crops)` method that returns one unit-length vector per crop.
+The similarity thresholds in `associate_tracks` are fixed and set for this encoder, so another encoder may match poorly.
+
+## References
+
+Dong, J., Jiang, W., Huang, Q., Bao, H., and Zhou, X. (2019). Fast and Robust Multi-Person 3D Pose Estimation from Multiple Views. CVPR.
+
+Zhou, K., Yang, Y., Cavallaro, A., and Xiang, T. (2021). Learning Generalisable Omni-Scale Representations for Person Re-Identification. IEEE TPAMI.
+
+Wei, L., Zhang, S., Gao, W., and Tian, Q. (2018). Person Transfer GAN to Bridge Domain Gap for Person Re-Identification. CVPR.

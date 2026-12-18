@@ -46,10 +46,6 @@ The GUI's later filter-and-reoptimize action passes the checkbox setting directl
 
 ## Skipping Intrinsic Calibration
 
-!!! warning "Experimental"
-    This path is supported by the pipeline and passes synthetic tests, but has not been validated on real-world data to the same degree as the standard intrinsic-then-extrinsic workflow.
-    The recommended path is to calibrate intrinsics first.
-
 For each pinhole camera missing its camera matrix or distortion coefficients, Caliscope initializes intrinsics with a focal length of half the image width in pixels, a centered principal point, and zero distortion.
 The principal point, tangential distortion, and k3 stay at their assumed values during refinement.
 

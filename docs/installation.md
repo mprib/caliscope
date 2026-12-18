@@ -142,6 +142,3 @@ It needs one of the `[tracking]`, `[tracking-gpu]`, or `[gui]` extras.
 ## Troubleshooting
 
 If a 3D view in the desktop app stays blank or reports that OpenGL is unavailable, update your graphics driver and restart Caliscope.
-
-Earlier versions read a `force_cpu_rendering` option from `settings.toml`.
-That option has been removed, and Caliscope ignores it if it remains in the file.

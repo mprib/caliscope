@@ -42,8 +42,8 @@ Caliscope automatically builds rigidity constraints from the board's known corne
 ### Two-Sided Boards and Thickness
 
 A zero-thickness board gives the best results: print the pattern and its mirror on paper, and press them back-to-back under glass or acrylic.
-Front and back detections then collapse to shared 3D points, which couples opposing cameras far more rigidly than any distance constraint.
-It also halves the camera floor, from four down to two.
+Caliscope then treats each front corner and its matching back corner as one 3D point, which ties cameras on opposite sides directly together.
+Such a board needs only two cameras, where a thick board needs four.
 If you can build a thin board, do that and leave thickness at zero.
 
 If the board has a real substrate (foam core, gatorboard), set its thickness so the two faces are modeled as separate, rigidly linked point sets.
@@ -54,7 +54,8 @@ Thickness is set in the charuco TOML (or via the scripting API):
 thickness_cm = 0.6   # measured substrate thickness
 ```
 
-There is deliberately no GUI field: the thickness is baked into the landmark data at extraction time, and an accidental edit after extraction makes that data wrong.
+The GUI has no thickness field.
+Thickness is written into the landmark data at extraction, so set it before you extract.
 
 When the extrinsic board is set to "same as intrinsic", the extrinsic role reads `intrinsic_charuco.toml`. Set the value there instead.
 
@@ -89,7 +90,8 @@ See [The ArUco Calibration Set](aruco_calibration_set.md) for the full guide.
 
 A standard checkerboard pattern. Simpler to print than a ChArUco board, but the whole board must be visible: OpenCV's chessboard detector is all-or-nothing, so a corner cut off by the frame edge or covered by a hand loses the entire view.
 
-**Row and Column Count**: Same convention as ChArUco boards. Values are not interchangeable.
+**Row and Column Count**: In the GUI, enter the number of squares, as for ChArUco boards. Values are not interchangeable.
+The Python `Chessboard` class instead takes inner corner counts, one fewer than the squares in each direction.
 
 The GUI offers chessboard for intrinsic calibration only.
 The pipeline supports extrinsic use through the [scripting API](scripting.md#chessboard-extrinsics).

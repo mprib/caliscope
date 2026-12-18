@@ -57,7 +57,9 @@ After calibration, each camera's intrinsic parameters are stored internally for 
 ### Extrinsic-Only Projects
 
 The `calibration/intrinsic/` directory can be left empty.
-Caliscope can recover camera intrinsics during extrinsic calibration, provided the capture meets [the prerequisites](extrinsic_calibration_reference.md#skipping-intrinsic-calibration), most notably a target moved toward and away from each camera, and no fisheye cameras.
+Caliscope can recover camera intrinsics during extrinsic calibration if you move the target toward and away from each camera.
+Fisheye cameras still need intrinsic calibration first.
+See [the prerequisites](extrinsic_calibration_reference.md#skipping-intrinsic-calibration).
 The minimal project layout is then:
 
 ```
@@ -122,7 +124,8 @@ cam_id,frame_time
 - Rows from different cameras may be interleaved in any order, while rows for a single camera must be in strictly increasing decoded-frame order
 - Cameras do not need the same number of frames or the same start time
 
-Caliscope automatically aligns the videos during processing, inserting blank frames where necessary to maintain temporal correspondence.
+Caliscope matches frames across cameras by their timestamps.
+When a camera has no frame for a given moment, that camera contributes no observation at that moment.
 
 ### Calibration Output
 

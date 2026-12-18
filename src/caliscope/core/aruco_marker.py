@@ -199,9 +199,10 @@ class ArucoMarkerSet:
                     )
 
     @classmethod
-    def from_toml(cls, path: Path) -> ArucoMarkerSet:
+    def from_toml(cls, path: Path | str) -> ArucoMarkerSet:
         from caliscope.persistence import PersistenceError
 
+        path = Path(path)
         if not path.exists():
             raise PersistenceError(f"ArucoMarkerSet file not found: {path}")
         try:

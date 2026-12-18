@@ -683,8 +683,8 @@ def _linked_rows_only(points: ImagePoints, consumer: str) -> ImagePoints:
         raise CalibrationError(
             f"{consumer} received only unlinked points: every object_id is negative, so no observation "
             "is matched across cameras. Select one track per camera with BoxTracks.primary_tracks, or link "
-            "tracks with associate_tracks (needs extrinsics) and BoxTracks.apply_associations, then estimate "
-            "keypoints again."
+            "tracks with associate_tracks (needs extrinsics) and BoxTracks.apply_associations, then relabel the "
+            "keypoints with ImagePoints.filter_to_boxes."
         )
     warnings.warn(
         f"{consumer} dropped {n_unlinked} of {len(df)} image point rows with a negative (unlinked) object_id.",

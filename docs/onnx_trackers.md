@@ -29,10 +29,9 @@ You can also download weights manually and place the `.onnx` file in the models 
 ## Setup Steps
 
 1. **Obtain or export an ONNX pose estimation model**
-   - MMPose exports of RTMPose (SimCC head) are the tested path
-   - A heatmap path exists for SLEAP-style exports but is untested (see the input contract below)
+   - Caliscope reads RTMPose models exported from MMPose (SimCC head)
+   - Caliscope also reads heatmap models in the format described below
    - DeepLabCut exports are not supported
-   - The model must output either SimCC vectors or heatmaps (see format details below)
 
 2. **Locate your models directory**
    - Caliscope uses platform-specific data directories (see Models Directory below)
@@ -272,7 +271,7 @@ sha256 = "de5fa6ef754e1b19a0f8199d53affef122813e30c580c48be87fcf86c4ec47a7"
 Set `model.format` to match your model's output type:
 
 - **`"simcc"`**: RTMPose and other models using the SimCC head. Two output tensors (X and Y distributions).
-- **`"heatmap"`**: one output tensor (2D heat image per keypoint), intended for SLEAP-style exports and untested.
+- **`"heatmap"`**: one output tensor (2D heat image per keypoint).
 
 Caliscope resizes the frame (or detector crop) to `input_size` without letterboxing, converts it to grayscale, and feeds a `(1, 1, H, W)` uint8 array with no normalization.
 It expects exactly one output shaped `(1, K, H, W)`.
@@ -287,7 +286,7 @@ Weights are downloaded in-app on first use.
 
 | Model | Format | Input Size | Keypoints | Download Size | Notes |
 |-------|--------|------------|-----------|---------------|-------|
-| RTMPose-t Halpe26 | SimCC | 192×256 | 26 | 13 MB | Fastest, good for real-time |
+| RTMPose-t Halpe26 | SimCC | 192×256 | 26 | 13 MB | Smallest and fastest |
 | RTMPose-s Halpe26 | SimCC | 192×256 | 26 | 21 MB | Balanced speed/accuracy |
 | RTMPose-m Halpe26 | SimCC | 192×256 | 26 | 50 MB | Higher accuracy |
 | RTMPose-l Halpe26 | SimCC | 192×256 | 26 | 100 MB | High accuracy |
@@ -301,7 +300,7 @@ All are licensed under Apache-2.0 by OpenMMLab.
 
 The built-in YOLOX person-detector cards and the OSNet re-identification card are not trackers and do not appear in the dropdown.
 
-Other RTMPose variants should work with appropriate model card configuration.
+Other RTMPose variants need their own model card.
 If you successfully use a model not listed here, consider contributing the model card.
 
 ## Troubleshooting

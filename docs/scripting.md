@@ -110,7 +110,7 @@ intrinsic_videos: dict[int, Path] = {
 cameras: CameraArray = CameraArray.from_video_metadata(intrinsic_videos)
 ```
 
-This reads resolution and frame rate from each video and creates uncalibrated `CameraData` entries.
+This reads the resolution of each video and creates uncalibrated `CameraData` entries.
 The dictionary keys are camera IDs, which must stay consistent across intrinsic and extrinsic videos.
 
 ## Step 3: Intrinsic calibration
@@ -142,7 +142,7 @@ Fisheye cameras do not use `k3`, so passing `fix_k3=False` for one raises `Calib
 See [Camera Model Considerations](intrinsic_calibration.md#camera-model-considerations) for why `k3` is off by default.
 
 Intrinsic calibration is recommended before extrinsic calibration.
-Although the extrinsic pipeline has an experimental path that estimates intrinsics from scratch (see [Calibrating without intrinsics](#calibrating-without-intrinsics-experimental)), it depends on passing the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check).
+The extrinsic pipeline can also estimate intrinsics from scratch (see [Calibrating without intrinsics](#calibrating-without-intrinsics)), but only when the capture passes the [depth-ratio check](extrinsic_calibration_reference.md#depth-ratio-check).
 If that check fails, the pipeline falls back to rough guesses for focal length and distortion.
 
 To save intrinsics-only cameras for [pose-based calibration](pose_based_calibration.md), call `cameras.to_toml("camera_array.toml")`.
@@ -242,7 +242,8 @@ Per-camera near/far depth ratios are available via `compute_depth_ratios(run.cap
 
 Check `intrinsic_refinement_skipped` when you expected refinement: a `True` here with poor results usually means the target was not moved toward and away from the cameras enough.
 
-`calibrate_extrinsics` accepts a `progress` callback (`progress=lambda pct, msg: print(pct, msg)`); it runs silently by default.
+By default, `calibrate_extrinsics` shows a progress spinner in the terminal.
+Pass your own callback (`progress=lambda pct, msg: print(pct, msg)`) to handle progress yourself, or `progress=None` to run silently.
 
 ### Manual pipeline control
 
@@ -268,7 +269,7 @@ sync_idx = volume.unique_sync_indices[len(volume.unique_sync_indices) // 2]
 volume = volume.align_to_object(sync_idx)
 ```
 
-This applies a similarity transform (Umeyama algorithm) that aligns the world coordinate frame to the board's position at the chosen sync index.
+This applies a rigid transform (rotation and translation, no scaling) that aligns the world coordinate frame to the board's position at the chosen sync index.
 Pick a frame where the board is at your desired origin.
 
 ### Rotate the axes
@@ -295,7 +296,7 @@ volume = volume.translate(z=0.02)
 
 Shape and scale do not change, only where the rig sits in world coordinates.
 Positive z raises everything.
-This is the primitive `grounded` and `centered` are built on, exposed for the shifts they do not cover.
+Use it for shifts that `grounded` and `centered` do not cover.
 
 ### Orienting to gravity without a board
 
@@ -381,7 +382,7 @@ Model cards do not provide a floor-height default.
 volume = volume.grounded()
 ```
 
-If the chosen reference point sits above the true floor (for example, when using `mode="pooled_1st_percentile"` where tracked foot points sit about 2 cm above the ground plane), supply `lowest_point_height_m` to offset it:
+If the points that set the floor sit above it (ankle or heel keypoints, for example), pass the gap as `lowest_point_height_m`:
 
 ```python
 volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.02)
@@ -390,7 +391,7 @@ volume = volume.grounded(mode="pooled_1st_percentile", lowest_point_height_m=0.0
 The above places the 1st-percentile keypoint height 2 cm above `z = 0`.
 
 With the default single-lowest-point mode, one noisy 3D point dipping below the real floor will lift the rest of the reconstruction above `z = 0` (and adding a positive `lowest_point_height_m` will lift it further).
-`mode="pooled_1st_percentile"` ignores extreme low outliers and had lower variability in the [BioCV validation](validation.md#orienting-scaling-and-setting-floor-height-without-a-board), though it placed the unpadded floor about 24 mm above the force plates on average (compared with 16 mm below for the single lowest point).
+`mode="pooled_1st_percentile"` ignores extreme low outliers.
 Inspect the grounded reconstruction in the viewer before choosing an offset for your setup.
 
 ## Step 7: Inspect results
@@ -427,9 +428,7 @@ volume.camera_array.to_aniposelib_toml("camera_array_aniposelib.toml")
 
 Only posed cameras are written, with rotations as Rodrigues vectors.
 The `[metadata]` error value is a placeholder (`0.0`).
-The file is checked for format but has not been round-trip tested in Pose2Sim or anipose.
-`save` leaves this out on purpose.
-Its directory stays a self-contained snapshot of the calibration, not a mix of snapshot and handoff files.
+`save` does not write this file.
 
 ## Track a primary person before pose estimation
 
@@ -438,6 +437,7 @@ For human recordings, you can select one person's box track before estimating ke
 ```python
 from caliscope.api import BoxTracks, FrameTimestamps, ImagePoints, track_objects_and_keypoints
 
+assert pose_tracker.detector is not None  # Halpe26 cards include a person detector
 timestamps: FrameTimestamps = FrameTimestamps.from_videos(videos, anchors={cam_id: 0 for cam_id in videos})
 box_tracks: BoxTracks
 all_points: ImagePoints
@@ -524,8 +524,10 @@ Repeated observations from one camera count as one view.
 | `keypoint_id` | Keypoint (board corner or pose landmark) within the object |
 | `img_loc_x`, `img_loc_y` | Pixel location in the original image |
 | `obj_loc_x`, `obj_loc_y`, `obj_loc_z` | Known location on the target in its own frame (empty for pose keypoints) |
+| `frame_time` | Capture time of the source frame; may be empty |
 | `track_id` | Optional. Camera-local track from person tracking |
 | `frame_index` | Optional. Source video frame |
+| `confidence` | Optional. Pose model score for the keypoint |
 
 | `WorldPoints` column | Meaning |
 |---|---|
@@ -538,10 +540,7 @@ Person tracking gives each camera-local track a negative `object_id` until it is
 `primary_tracks` (with `filter_to_boxes` or `estimate_keypoints`) or `associate_tracks` with `apply_associations` assigns non-negative IDs.
 Triangulation and calibration use only rows with a non-negative `object_id`.
 
-## Calibrating without intrinsics (experimental)
-
-!!! warning "Experimental"
-    This path passes synthetic tests but has not been validated on real-world data. The recommended workflow is to calibrate intrinsics first.
+## Calibrating without intrinsics
 
 When a camera in the array has no intrinsics, `calibrate_extrinsics` synthesizes a starting guess from the resolution and recovers focal length and leading distortion during bundle adjustment.
 See [Skipping Intrinsic Calibration](extrinsic_calibration_reference.md#skipping-intrinsic-calibration) for prerequisites.

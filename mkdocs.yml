@@ -49,7 +49,7 @@ nav:
   - Validation: validation.md
   - Reconstruction:
       - Tracking & Triangulation: reconstruction.md
-      - Cross-Camera Track Association (Experimental): track_association.md
+      - Cross-Camera Track Association: track_association.md
       - Custom ONNX Trackers: onnx_trackers.md
   - Scripting API: scripting.md
 

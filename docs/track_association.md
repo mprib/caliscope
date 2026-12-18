@@ -1,4 +1,4 @@
-# Cross-Camera Track Association (Experimental)
+# Cross-Camera Track Association
 
 Person tracking gives each person a track ID that is local to one camera.
 Track 3 in camera 0 and track 1 in camera 2 may be the same person, and nothing in the tracks says so.
@@ -7,10 +7,8 @@ Track 3 in camera 0 and track 1 in camera 2 may be the same person, and nothing 
 It needs cameras with extrinsics.
 To calibrate from a single walking subject first, see [Pose-Based Calibration](pose_based_calibration.md).
 
-!!! warning "Experimental"
-    This workflow has been checked on two sets of recordings with reference calibrations, described under [What it was tested on](#what-it-was-tested-on).
-    Its reliability on other recordings has not been established.
-    The function names and arguments may change.
+This workflow has been checked on two sets of recordings with reference calibrations, described under [What it was tested on](#what-it-was-tested-on).
+Its reliability on other recordings has not been established.
 
 ## Run it
 

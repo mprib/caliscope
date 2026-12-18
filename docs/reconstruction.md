@@ -5,14 +5,13 @@
     For production 3D reconstruction, use [Pose2Sim](https://github.com/perfanalytics/pose2sim) or [anipose](https://anipose.readthedocs.io/).
     To hand a calibration to those tools, use `camera_array_aniposelib.toml`, which the GUI writes to the workspace root.
     It holds posed cameras only, in the aniposelib TOML layout.
-    The export is checked for format but has not been round-trip tested against Pose2Sim or anipose.
     The export contains camera calibration parameters only.
 
 The pipeline tracks 2D landmarks with ONNX pose models, then triangulates them into 3D using the calibrated cameras.
 Caliscope includes five RTMPose Halpe26 and two COCO-WholeBody cards.
 Download their weights in the app.
 Custom ONNX models with a SimCC head, such as other RTMPose variants, work through a model card.
-Caliscope can read single-output grayscale heatmaps, but SLEAP exports remain untested.
+Caliscope also reads heatmap models that take one grayscale image and return one heatmap per keypoint.
 DeepLabCut exports are not supported.
 See [Custom ONNX Trackers](onnx_trackers.md) for setup.
 

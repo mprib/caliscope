@@ -4,10 +4,6 @@ Caliscope v0.12.0 was compared against the Qualisys-aligned reference calibratio
 This page summarizes how closely Caliscope's board and pose-based calibrations agree with BioCV's reference cameras.
 This includes the core camera pose extrinsic calibration, as well as board-free orientation, scaling, and floor-height steps.
 
-!!! note "Manuscript in preparation"
-    This page summarizes the primary cohort results.
-    A full validation manuscript with protocol details, per-activity breakdowns, and supplementary figures is in preparation.
-
 ## Benchmark setup
 
 The comparison used 13 participants from the BioCV dataset recorded with nine synchronized cameras across 116 trials (walking, running, submaximal and maximal countermovement jumping, and hopping).
@@ -63,7 +59,6 @@ Individual activities and joints could be larger (for example, the median ankle 
 On the held-out walk, the forward/backward offset depended on where the person was along the walkway (Figure 2).
 Across the 13 participants, the median offset dipped to −15.4 mm near the middle of the walkway and rose to +4.9 mm at the negative end and +10.9 mm at the positive end, while left/right and vertical offsets stayed near zero.
 Because nearby landmarks shifted together, body posture and joint angles changed far less than global position.
-A potential reason is that one straight walk keeps most 2D keypoints in a narrow corridor along a single axis; wider or multi-directional calibration movements may produce different results.
 
 ![Walkway offset across 13 participants](images/validation_walkway_offset.png)
 
@@ -88,7 +83,7 @@ Values below are `mean ± SD` across the 13 participants (Figure 3).
 - **Floor height from low keypoints:** Relative to BioCV's force plates (`z = 0`), the lower-1st-percentile keypoint height sat +23.6 ± 5.8 mm above the plates (placing the person too low unless padded upward).
   The single-lowest-point default dipped −16.2 ± 9.9 mm below the plates (lifting the person above the floor when grounded to zero).
 
-In the current scripting API, these steps correspond to `estimate_vertical`, `CaptureVolume.scaled(Stature(...))`, and `grounded(mode=...)`.
+In the scripting API, these steps correspond to `estimate_vertical`, `CaptureVolume.scaled(Stature(...))`, and `grounded(mode=...)`.
 
 ![Board-free orienting, scaling, and ground-plane estimation across 13 participants](images/validation_world_frame.png)
 

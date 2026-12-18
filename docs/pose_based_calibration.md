@@ -10,10 +10,6 @@ The example below uses the subject's measured height to set the rig's global sca
 If you have a measured distance between two cameras instead of the subject's height, you can pass `CameraDistance` to `volume.scaled(...)`.
 The example estimates vertical with [GeoCalib](https://github.com/cvg/GeoCalib), sets `Z=0` at the lowest reconstructed point, and centers the XY origin on the posed camera centers.
 
-!!! note "Validation"
-    In a nine-camera BioCV benchmark from one straight-line walk, pose-based calibration preserved joint angles closely (0.18° median RMS) but shifted positions along the walkway (14.3 mm median RMS).
-    See [Validation](validation.md) for the full benchmark setup and results.
-
 ## Try the runnable demo
 
 To run this workflow end to end on public data without preparing your own videos, install the tracking extra and run:
@@ -61,16 +57,13 @@ Once the cameras are calibrated, [cross-camera track association](track_associat
 `exclude_edge_boxes(margin_px=24)` drops any detection whose bounding box comes within `margin_px` original image pixels of any frame border.
 When a person walks into or out of view and gets clipped by the image edge, pose estimators can place off-frame joints along the border, where lens distortion is also largest.
 Dropping border-clipped boxes keeps those biased keypoints out of calibration.
-The default `24` pixels works well for standard 1080p framing.
 Lower `margin_px` (or pass `0`) if a camera frames the subject tightly near the top or bottom edge, or during post-calibration reconstruction when you want to keep tracking close to the border.
-The generic `extract_image_points_multicam` entry point remains available; with a detector-backed ONNX tracker, it chooses the largest box independently in each frame.
 
 Each video needs the same camera ID it had during intrinsic calibration.
 Supply capture timing through the `timestamps` argument to `track_objects_and_keypoints` (or `track_objects`).
 Omit `timestamps` when all videos start on the same instant at constant frame rates.
 Pass a `timestamps.csv` path for per-frame timestamps, or build a `FrameTimestamps` object with `FrameTimestamps.from_videos(videos, anchors=...)` when one frame per camera is known to show the same instant.
 The tracking workflow does not infer timing offsets from body motion.
-The generic [multicamera extraction workflow](scripting.md#step-4-extract-time-aligned-points-for-extrinsic-calibration) still supports timestamp-based synchronization.
 
 Record the calibration subject's height in meters (or measure the distance between two cameras in meters) to set metric scale.
 

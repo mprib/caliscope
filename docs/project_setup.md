@@ -57,7 +57,9 @@ After calibration, each camera's intrinsic parameters are stored internally for 
 ### Extrinsic-Only Projects
 
 The `calibration/intrinsic/` directory can be left empty.
-Caliscope can recover camera intrinsics during extrinsic calibration, provided the capture meets [the prerequisites](extrinsic_calibration_reference.md#skipping-intrinsic-calibration), most notably a target moved toward and away from each camera, and no fisheye cameras.
+Caliscope can recover camera intrinsics during extrinsic calibration if you move the target toward and away from each camera.
+Fisheye cameras still need intrinsic calibration first.
+See [the prerequisites](extrinsic_calibration_reference.md#skipping-intrinsic-calibration).
 The minimal project layout is then:
 
 ```

@@ -57,10 +57,7 @@ All three camera rigs shared BioCV's fixed lens intrinsics and RTMPose-m (Halpe2
 
 Board calibration agreed with the reference to a median camera-center difference of 0.76 mm and joint angle difference of 0.09°.
 Pose-based calibration from a single straight-line walk preserved joint angles and left/right and vertical positions, but shifted positions along the walkway depending on location.
-A potential reason is that a single straight walk concentrates keypoints in a narrow corridor along one axis.
-Broader movement patterns may produce different results.
 
-Without a calibration board, averaging GeoCalib vertical estimates across nine cameras reached 0.27° mean error (compared with 1.23° per camera).
 See the [validation summary](https://mprib.github.io/caliscope/validation/) for figures, protocol details, and board-free scaling and floor-height benchmarks.
 
 ## Install

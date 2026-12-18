@@ -90,11 +90,10 @@ Association uses `sample_points` to decide cross-camera links.
 It excludes boxes at or within 24 px of the image edge, keypoints below the pose card's confidence threshold, and tracks that were not linked.
 Object 0 is the person whose boxes cover the most image area, summed across cameras.
 
-Decoding full-length videos dominates multi-pass pipelines.
 `track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.filter_to_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
 `sample_keyframe_boxes` chooses boxes near video keyframes so `extract_reidentification_embeddings` can seek directly to those frames instead of decoding every frame again.
 These boxes need not match the association sample, because re-identification uses one mean embedding per track.
-The separate `track_objects` and `estimate_keypoints` functions remain available when you only need one stage.
+Use `track_objects` or `estimate_keypoints` when you need only one stage.
 
 ## Read the result
 
@@ -116,9 +115,7 @@ The reasons in `unresolved` are:
 - `conflicts with track N in the same camera`: this track and track N overlap in time and both fit the same person, so neither is linked.
 - `too few shared moments to join object N`: it matched an object, but at fewer than three shared moments.
 
-Low values in `objects` suggest the detector tracked something that is not a person.
-In one test recording it tracked a treadmill in two cameras.
-The two tracks were linked to each other correctly, and that object had a detector score of 0.24 and a keypoint confidence of 0.35, against 0.85 for the person in the same recording.
+Low `detector_score` and `keypoint_confidence` in `associations.objects` usually mean a false detection rather than a person.
 
 Save and reload the result with `associations.to_toml(path)` and `TrackAssociations.from_toml(path)`.
 `BoxTracks` and `ImagePoints` have `to_csv` and `from_csv`, and the embeddings have `to_npz` and `from_npz`, so you can keep any stage and rerun the ones after it.
@@ -134,6 +131,7 @@ When both tracks have mean embeddings, Caliscope maps their cosine similarity to
 The combined affinity is the geometric mean of the two, so a pair that fails the geometry cannot match however alike the crops look.
 Pairs with a missing embedding use geometry alone.
 The method then finds the set of matches that agrees around every loop of cameras: if box A matches B and B matches C, then A matches C.
+If the matches put two boxes from the same camera in one group, those two boxes stay unmatched at that moment.
 
 **Across moments**, each pair's score is its matching rate among sampled moments with at least three shared keypoints.
 A pair that matched at more than half of them counts toward a link, and a pair that matched at fewer counts against it.
@@ -142,18 +140,9 @@ Tracks are then merged into objects while the scores between them are positive o
 Two tracks that overlap in time in one camera never join the same object.
 When two such tracks fit an object about equally well, both stay unresolved.
 
-The first stage is the published method.
-The second stage is Caliscope's own, because the published method works on one moment at a time.
-Three details of the first stage also differ from the paper:
-
-- The geometric affinity is a fixed function of the epipolar distance divided by the box size.
-  The authors' released code standardizes the pixel distances within each frame, which has no meaning when a frame holds one or two people.
-- The paper's "appearance affinity" is called the re-identification affinity here.
-- When the matches at a moment put two boxes of one camera in the same group, those two boxes are left unmatched at that moment and the rest of the group is kept.
-
 ## The re-identification model
 
-The packaged encoder is OSNet-AIN x1.0 (Zhou et al., 2021), trained by its authors on the MSMT17 person re-identification dataset and published with the [Torchreid](https://github.com/KaiyangZhou/deep-person-reid) library under the MIT license.
+The packaged encoder is OSNet-AIN x1.0 (Zhou et al., 2021), trained by its authors on the MSMT17 person re-identification dataset (Wei et al., 2018) and published with the [Torchreid](https://github.com/KaiyangZhou/deep-person-reid) library under the MIT license.
 Caliscope downloads an [ONNX export](https://huggingface.co/mprib/osnet-ain-x1-0-msmt17-onnx) of the [original weights](https://huggingface.co/kaiyangzhou/osnet).
 
 It is trained on people.
@@ -161,8 +150,7 @@ An embedding only supports asking whether two crops show the same individual wit
 It does not say who anyone is.
 
 `ReidentificationEncoder` is passed in as an argument, so you can supply another object with an `encode(crops)` method that returns one unit-length vector per crop.
-The two similarity thresholds in `associate_tracks` were measured with this encoder.
-Another encoder needs its own.
+The similarity thresholds in `associate_tracks` are fixed and set for this encoder, so another encoder may match poorly.
 
 ## References
 

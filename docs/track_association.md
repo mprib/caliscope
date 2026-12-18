@@ -104,7 +104,7 @@ Use `track_objects` or `estimate_keypoints` when you need only one stage.
 | `linked` | linked track | Its `object_id`, the number of sampled moments at which it matched another track of that object, and the share of its chances to match that did match |
 | `unresolved` | track that was not linked | The reason |
 | `pair_evidence` | pair of tracks seen together in different cameras | The sampled moments both were seen at, and how many of those matched |
-| `objects` | linked object | The median detector score of its boxes and the median confidence of its sampled keypoints |
+| `objects` | linked object | The median box score (`detector_score`) and median sampled keypoint confidence (`keypoint_confidence`) |
 
 Every track appears once, in `linked` or in `unresolved`.
 The reasons in `unresolved` are:
@@ -114,8 +114,6 @@ The reasons in `unresolved` are:
 - `matched no track in another camera`: nothing in another camera agreed with it.
 - `conflicts with track N in the same camera`: this track and track N overlap in time and both fit the same person, so neither is linked.
 - `too few shared moments to join object N`: it matched an object, but at fewer than three shared moments.
-
-Low `detector_score` and `keypoint_confidence` in `associations.objects` usually mean a false detection rather than a person.
 
 Save and reload the result with `associations.to_toml(path)` and `TrackAssociations.from_toml(path)`.
 `BoxTracks` and `ImagePoints` have `to_csv` and `from_csv`, and the embeddings have `to_npz` and `from_npz`, so you can keep any stage and rerun the ones after it.

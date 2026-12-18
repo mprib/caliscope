@@ -164,19 +164,6 @@ It does not say who anyone is.
 The two similarity thresholds in `associate_tracks` were measured with this encoder.
 Another encoder needs its own.
 
-## What it was tested on
-
-Two sources with reference calibrations: the multi-person demo recording of Pose2Sim (four cameras, three people) and 16 trials from the BioCV dataset (nine cameras, one subject, with bystanders in view).
-
-Each recording was run on the full rig and on every subset of two and three cameras, 1,947 cases in all.
-In every case, the tracks of each known person that shared at least three sampled moments were linked into one object, and no object mixed a known person with a track seen alongside that person in the same camera.
-The same held with the largest allowed epipolar distance set anywhere from 0.08 to 0.60 of the box size.
-The packaged value is 0.20.
-
-The thresholds were set on these same recordings, so this is not a held-out test.
-In BioCV only the subject is labeled.
-The bystander groups were checked by reprojection error and by eye, not against labels.
-
 ## References
 
 Dong, J., Jiang, W., Huang, Q., Bao, H., and Zhou, X. (2019). Fast and Robust Multi-Person 3D Pose Estimation from Multiple Views. CVPR.

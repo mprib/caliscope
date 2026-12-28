@@ -1,12 +1,5 @@
 from __future__ import annotations
 
-import matplotlib
-
-# Force non-interactive backend to prevent the debugger
-# from trying to hook into the Qt GUI event loop.
-matplotlib.use("Agg")
-
-
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING

@@ -1,7 +1,3 @@
-import matplotlib
-
-matplotlib.use("Agg")  # Force non-interactive backend
-
 import logging
 from pathlib import Path
 import tempfile

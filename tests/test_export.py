@@ -73,6 +73,12 @@ def test_export(tmp_path: Path):
 
     xyz_to_trc(xyz, tracker, target_path=trc_path)
     assert trc_path.exists()
+
+    # NumFrames and OrigNumFrames count the data rows, which follow five header lines
+    lines = trc_path.read_text(encoding="utf-8").splitlines()
+    header = dict(zip(lines[1].split("\t"), lines[2].split("\t")))
+    data_rows = [line for line in lines[5:] if line.strip()]
+    assert int(header["NumFrames"]) == int(header["OrigNumFrames"]) == len(data_rows)
     # %%
 
 

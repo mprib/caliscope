@@ -99,7 +99,7 @@ def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path) -> None:
     units = "m"
     # original_data_rate = int(mean_frame_rate)
     orig_data_start_frame = 0
-    num_frames = len(xyz_labelled) - 1
+    num_frames = len(xyz_labelled)
 
     trc_path = Path(target_path.parent, f"{target_path.stem}.trc")
     trc_filename = str(trc_path)

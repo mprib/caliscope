@@ -3,7 +3,6 @@
 All caliscope inference (pose trackers, GeoCalib) runs on onnxruntime.
 Sessions prefer CUDA when the installed onnxruntime build exposes it (the
 onnxruntime-gpu package on a CUDA machine) and fall back to CPU otherwise.
-No configuration: the installed package decides.
 
 Callers lazy-import onnxruntime themselves first so their error messages can
 name the right install extra; this module assumes it is importable.
@@ -24,11 +23,9 @@ logger = logging.getLogger(__name__)
 def create_inference_session(model_path: Path) -> ort.InferenceSession:
     """Create an onnxruntime InferenceSession on the best available provider.
 
-    Prefers CUDAExecutionProvider when the installed build advertises it,
-    with CPUExecutionProvider always appended as fallback. onnxruntime-gpu
-    ships CUDA/cuDNN via nvidia-* wheels but does not load them on its own;
-    preload_dlls() makes them visible, without which the CUDA provider
-    silently falls back to CPU.
+    Preload the CUDA and cuDNN libraries installed by the tracking-gpu extra
+    before requesting CUDAExecutionProvider. Keep CPUExecutionProvider as
+    a fallback if CUDA fails to initialize.
     """
     import onnxruntime as ort  # type: ignore[reportMissingImports]  # no type stubs
 

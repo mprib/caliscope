@@ -29,11 +29,9 @@ caliscope = "caliscope.__main__:CLI_parser"
 tracking = [
     "onnxruntime>=1.16.0",
 ]
-# Mutually exclusive with [tracking]: both packages import as `onnxruntime`,
-# so install one per environment. Sessions auto-select CUDA when this build
-# is present (see caliscope/onnx_session.py); no further configuration.
+# Install separately from [tracking] and [gui]. Both runtime builds import as onnxruntime.
 tracking-gpu = [
-    "onnxruntime-gpu>=1.16.0",
+    "onnxruntime-gpu[cuda,cudnn]>=1.32.0",
 ]
 gui = [
     "caliscope[tracking]",

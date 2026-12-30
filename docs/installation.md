@@ -36,6 +36,9 @@ If you don't have `uv` installed, you can install it with a single command.
 Install Caliscope within a virtual environment to avoid conflicts with other packages.
 Caliscope supports Python 3.11 through 3.14.
 
+If you pin `opencv-python`, use version 4.10.0.84 or later and exclude 5.0.0.93.
+Fisheye calibration fails with that build.
+
 === "Windows"
 
     ```bash

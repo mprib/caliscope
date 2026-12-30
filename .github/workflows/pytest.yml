@@ -22,6 +22,11 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
+      - name: Install Qt system libraries
+        if: matrix.install == 'gui'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libegl1 libxkbcommon0
       - name: Build and exercise the wheel in a clean environment
         env:
           INSTALL: ${{ matrix.install }}

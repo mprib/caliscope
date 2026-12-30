@@ -67,7 +67,7 @@ Caliscope supports Python 3.11 through 3.14.
     ```bash
     # Install prerequisite packages for GUI display (Ubuntu/Debian)
     sudo apt-get update
-    sudo apt-get install --fix-missing libgl1-mesa-dev
+    sudo apt-get install --fix-missing libgl1-mesa-dev libegl1 libxkbcommon0
 
     # Navigate to the directory that will hold your project
     cd path/to/your/project

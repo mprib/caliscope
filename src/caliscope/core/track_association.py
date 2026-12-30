@@ -548,7 +548,7 @@ class _Rig:
         return cls(cam_ids=cam_ids, projections=projections, focal_px=focal_px)
 
     @property
-    def cam_index(self) -> dict[int, int]:
+    def cam_id_to_index(self) -> dict[int, int]:
         return {cam_id: index for index, cam_id in enumerate(self.cam_ids)}
 
 
@@ -849,7 +849,7 @@ def _index_tracks(df: pd.DataFrame, cameras: Mapping[int, CameraData], rig: _Rig
         normalized[mask] = cameras[cam_id].undistort_points(pixels, output="normalized").astype(float)
     df = df.assign(x_normalized=normalized[:, 0], y_normalized=normalized[:, 1])
 
-    cam_index = rig.cam_index
+    cam_id_to_index = rig.cam_id_to_index
     tracks: dict[_TrackKey, _Track] = {}
     for _, rows in df.groupby(["cam_id", "track_id"], sort=True):
         rows = rows.sort_values("point_key")
@@ -857,7 +857,7 @@ def _index_tracks(df: pd.DataFrame, cameras: Mapping[int, CameraData], rig: _Rig
         sync_indices = rows["sync_index"].to_numpy(dtype=np.int64)
         tracks[key] = _Track(
             key=key,
-            cam_index=cam_index[key[0]],
+            cam_index=cam_id_to_index[key[0]],
             point_keys=rows["point_key"].to_numpy(dtype=np.int64),
             sync_indices=sync_indices,
             keypoint_ids=rows["keypoint_id"].to_numpy(dtype=np.int64),

@@ -59,8 +59,8 @@ encoder: ReidentificationEncoder = ReidentificationEncoder(encoder_card)
 # 1. Track every box and estimate its keypoints in one pass over the videos.
 timestamps: FrameTimestamps = FrameTimestamps.from_videos(VIDEOS, anchors={cam_id: 0 for cam_id in VIDEOS})
 boxes: BoxTracks
-points: ImagePoints
-boxes, points = track_objects_and_keypoints(
+all_points: ImagePoints
+boxes, all_points = track_objects_and_keypoints(
     VIDEOS,
     tracker.detector,
     tracker,
@@ -70,27 +70,29 @@ boxes, points = track_objects_and_keypoints(
 )
 
 # 2. Select sampled keypoints in memory and extract re-identification embeddings near keyframes.
-sampled: BoxTracks = boxes.sample_for_association()
-sample_points: ImagePoints = points.filter_to_boxes(sampled)
+sampled_boxes: BoxTracks = boxes.sample_for_association()
+sampled_points: ImagePoints = all_points.filter_to_boxes(sampled_boxes)
 reid_boxes: BoxTracks = sample_keyframe_boxes(VIDEOS, boxes)
 embeddings: ReidentificationEmbeddings = extract_reidentification_embeddings(VIDEOS, encoder, reid_boxes)
 
 # 3. Decide which tracks are the same person.
-associations: TrackAssociations = associate_tracks(sample_points, cameras, boxes, embeddings)
+associations: TrackAssociations = associate_tracks(sampled_points, cameras, boxes, embeddings)
 print(associations.linked)
 print(associations.unresolved)
 
 # 4. Keep and relabel keypoints for every linked person in memory.
 linked_boxes: BoxTracks = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=EDGE_MARGIN_PX)
-linked_points: ImagePoints = points.filter_to_boxes(linked_boxes)
+linked_points: ImagePoints = all_points.filter_to_boxes(linked_boxes)
 ```
 
-Association uses `sample_points` to decide cross-camera links.
+Use `sampled_points` to decide which tracks belong to the same person.
+Apply those links to the original boxes, then filter `all_points` with the linked boxes.
 `linked_points` holds all retained keypoints for linked tracks, including frames outside the association sample, with the same `object_id` in every camera.
 It excludes boxes at or within 24 px of the image edge, keypoints below the pose card's confidence threshold, and tracks that were not linked.
 Object 0 is the person whose boxes cover the most image area, summed across cameras.
 
-`track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints, and `points.filter_to_boxes` filters and relabels those keypoints in memory for steps 2 and 4.
+`track_objects_and_keypoints` decodes each video once to produce both boxes and keypoints.
+Steps 2 and 4 select keypoints in memory with `all_points.filter_to_boxes`.
 `sample_keyframe_boxes` chooses boxes near video keyframes so `extract_reidentification_embeddings` can seek directly to those frames instead of decoding every frame again.
 These boxes need not match the association sample, because re-identification uses one mean embedding per track.
 Use `track_objects` or `estimate_keypoints` when you need only one stage.

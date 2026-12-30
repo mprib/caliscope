@@ -10,7 +10,7 @@ synced browser viewer:
     2. Calibrate camera extrinsics from the primary walking subject (no board)
     3. Anchor the world frame with GeoCalib vertical, stature scale, and floor
     4. Associate tracked people across cameras (Dong 2019 + OSNet-AIN)
-    5. Triangulate 3D pose and open an interactive synced video + 3D viewer
+    5. Triangulate 3D keypoints and open an interactive synced video + 3D viewer
 
 Usage:
     caliscope demo
@@ -719,10 +719,10 @@ def _run_demo(args: argparse.Namespace) -> None:
     tracker = OnnxTracker(pose_card)
     encoder = ReidentificationEncoder(reid_card)
 
-    print(f"[2/6] Detecting, tracking, and estimating 2D pose (frame_step={args.frame_step})...", flush=True)
+    print(f"[2/6] Detecting, tracking, and estimating 2D keypoints (frame_step={args.frame_step})...", flush=True)
     t0 = time.perf_counter()
     timestamps = FrameTimestamps.from_videos(videos, anchors={c: 0 for c in videos})
-    boxes, points = track_objects_and_keypoints(
+    boxes, all_points = track_objects_and_keypoints(
         videos,
         tracker.detector,
         tracker,
@@ -731,7 +731,7 @@ def _run_demo(args: argparse.Namespace) -> None:
         min_confidence=pose_card.confidence_threshold,
     )
     print(
-        f"    tracked {len(boxes.df)} boxes and {len(points.df)} keypoints in {time.perf_counter() - t0:.1f}s "
+        f"    tracked {len(boxes.df)} boxes and {len(all_points.df)} keypoints in {time.perf_counter() - t0:.1f}s "
         f"(tracks/cam: {boxes.df.groupby('cam_id').track_id.nunique().to_dict()})",
         flush=True,
     )
@@ -739,7 +739,7 @@ def _run_demo(args: argparse.Namespace) -> None:
     print("[3/6] Calibrating camera extrinsics from the primary walking subject...", flush=True)
     t0 = time.perf_counter()
     subject_boxes = boxes.exclude_edge_boxes().primary_tracks()
-    primary_points = points.filter_to_boxes(subject_boxes)
+    primary_points = all_points.filter_to_boxes(subject_boxes)
     run = calibrate_extrinsics(primary_points, unposed_cameras, constraints=None, refine_intrinsics=False)
     volume = run.capture_volume
     n_posed = len(volume.camera_array.posed_cameras)
@@ -777,15 +777,15 @@ def _run_demo(args: argparse.Namespace) -> None:
     print(f"  Scale ratio (ref/est): {stats['scale_ratio']:.4f} (using assumed {args.stature:.2f} m stature)")
     print(f"  Vertical vs Qualisys: {stats['vertical_deg']:.2f} deg", flush=True)
 
-    print("[5/6] Associating all people across cameras and triangulating 3D pose...", flush=True)
+    print("[5/6] Associating all people across cameras and triangulating 3D keypoints...", flush=True)
     t0 = time.perf_counter()
-    sampled = boxes.sample_for_association()
-    sample_points = points.filter_to_boxes(sampled)
+    sampled_boxes = boxes.sample_for_association()
+    sampled_points = all_points.filter_to_boxes(sampled_boxes)
     reid_boxes = sample_keyframe_boxes(videos, boxes)
     embeddings = extract_reidentification_embeddings(videos, encoder, reid_boxes)
-    associations = associate_tracks(sample_points, volume.camera_array, boxes, embeddings)
+    associations = associate_tracks(sampled_points, volume.camera_array, boxes, embeddings)
     linked_boxes = boxes.apply_associations(associations).exclude_edge_boxes(margin_px=0)
-    linked_points = points.filter_to_boxes(linked_boxes)
+    linked_points = all_points.filter_to_boxes(linked_boxes)
     world_points = linked_points.triangulate(volume.camera_array)
     n_people = len(world_points.df["object_id"].unique())
     if n_people == 0 or len(world_points.df) == 0:

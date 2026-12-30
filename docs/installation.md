@@ -101,12 +101,13 @@ For **headless pose tracking** (scripting install plus ONNX inference, no GUI):
 uv pip install "caliscope[tracking]"
 ```
 
-For **headless pose tracking on an NVIDIA GPU**:
+For **headless pose tracking on an NVIDIA GPU**, use a separate environment and an NVIDIA driver that supports CUDA 13.
 
 ```bash
 uv pip install "caliscope[tracking-gpu]"
 ```
 
+The `[tracking-gpu]` extra installs `onnxruntime-gpu` with the CUDA and cuDNN runtime libraries.
 Caliscope tries CUDA when ONNX Runtime exposes it and falls back to CPU if CUDA does not initialize.
 
 The quotes keep shells such as zsh, the macOS default, from treating the square brackets as a filename pattern.
@@ -114,11 +115,9 @@ The quotes keep shells such as zsh, the macOS default, from treating the square 
 The standard install includes the calibration pipeline (intrinsic and extrinsic) and the scripting API (`caliscope.api`).
 The `[tracking]` extra adds `onnxruntime` for neural pose tracking.
 The `[gui]` extra includes `[tracking]` and adds the PySide6 desktop interface and 3D visualization.
-The `[tracking-gpu]` extra adds `onnxruntime-gpu` instead.
 
 !!! warning "Install one ONNX Runtime build per environment"
     `onnxruntime` and `onnxruntime-gpu` both import as `onnxruntime`, so `[tracking-gpu]` cannot share an environment with `[tracking]` or `[gui]` (which installs `[tracking]`).
-    Use `[tracking-gpu]` in a separate environment for headless scripting.
 
 See [Custom ONNX Trackers](onnx_trackers.md) for details on pose model setup.
 

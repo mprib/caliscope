@@ -1,8 +1,7 @@
 """Presenter for reconstruction workflow (post-processing).
 
-Coordinates the reconstruction of 3D trajectories from recorded video:
-1. Stage 1: create_xy() - Synchronized 2D landmark detection
-2. Stage 2: create_xyz() - Triangulation and export
+process_synchronized_recording detects 2D landmarks in synchronized videos.
+reconstruct_xyz triangulates the observations and exports the trajectories.
 
 This is a state machine presenter following the IntrinsicCalibrationPresenter
 pattern. States are computed from reality (task state + file existence).
@@ -49,7 +48,7 @@ class ReconstructionState(Enum):
     """
 
     IDLE = auto()  # Can select recording/tracker, ready to start
-    RECONSTRUCTING = auto()  # create_xy or create_xyz running
+    RECONSTRUCTING = auto()
     COMPLETE = auto()  # xyz output file exists
     ERROR = auto()  # Last attempt failed
 

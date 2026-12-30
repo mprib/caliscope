@@ -48,7 +48,7 @@ class FramePacketStreamer:
 
     Subscriber Interface:
         Exposes cam_id, subscribe(), unsubscribe() so consumers (e.g. the
-        intrinsic calibration presenter) can pull FramePackets off a queue.
+        intrinsic calibration presenter) can pull TrackedFrames off a queue.
     """
 
     def __init__(
@@ -102,7 +102,7 @@ class FramePacketStreamer:
         self._frame_index = self._start_frame_index
         self._frame_time = 0.0
 
-        # Thread management for play_video() convenience wrapper
+        # Thread and cancellation token owned by start() and stop()
         self._internal_token: CancellationToken | None = None
         self._thread: Thread | None = None
 

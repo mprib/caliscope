@@ -1050,7 +1050,7 @@ class WorkspaceCoordinator(QObject):
 
         Factory method that assembles the presenter with all required dependencies.
         The caller is responsible for:
-        - Calling set_recording_dir() and set_cameras() to configure
+        - Calling set_extrinsic_source() and set_cameras() for the extraction tab
         - Managing presenter lifecycle (cleanup on tab close)
 
         Returns:

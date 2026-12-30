@@ -62,15 +62,15 @@ class MultiCameraProcessingPresenter(QObject):
 
     Signals:
         state_changed: Emitted when computed state changes. View updates UI.
-        progress_updated: Emitted during processing with (current, total, percent).
-        thumbnail_updated: Emitted when a camera thumbnail is updated (cam_id, frame).
+        progress_updated: Emitted during processing with (current, total, percent, eta_string).
+        thumbnail_updated: Emitted when a camera thumbnail is updated (cam_id, frame, points or None).
         processing_complete: Emitted when processing finishes successfully.
-            Contains (ImagePoints, ExtrinsicCoverageReport).
+            Contains (ImagePoints, ExtrinsicCoverageReport, Tracker).
         processing_failed: Emitted when processing fails. Contains error message.
 
     Usage:
         presenter = MultiCameraProcessingPresenter(task_manager, tracker, workspace_guide)
-        presenter.set_recording_dir(path)
+        presenter.set_extrinsic_source()
         presenter.set_cameras(cameras)
         presenter.start_processing()  # Emits progress_updated during work
         # On completion: processing_complete emitted with results

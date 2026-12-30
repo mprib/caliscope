@@ -1,8 +1,4 @@
-"""Reusable charuco board configuration widget.
-
-Extracted from CharucoWidget for embedding in ProjectSetupView and
-potential future use in other tabs (Intrinsics, Landmarks).
-"""
+"""ChArUco board settings for the project setup view."""
 
 from __future__ import annotations
 

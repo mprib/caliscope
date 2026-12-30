@@ -97,7 +97,6 @@ def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path) -> None:
     num_markers = len(tracked_points)
     data_rate = int(mean_frame_rate)
     units = "m"
-    # original_data_rate = int(mean_frame_rate)
     orig_data_start_frame = 0
     num_frames = len(xyz_labelled)
 
@@ -153,10 +152,6 @@ def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path) -> None:
 
         # the .trc fileformat expects a blank fourth line
         tsv_writer.writerow("")
-
-        # this is here primarily for testing purposes right now..
-        # filLs None with zeros.
-        # df_xyz_labelled.fillna(0,inplace=True)
 
         # and finally actually write the trajectories
         # get_loc returns int for single column names (slice/array only for multi-index)

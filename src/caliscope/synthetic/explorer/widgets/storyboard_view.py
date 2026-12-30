@@ -149,14 +149,13 @@ class StoryboardView(QWidget):
             panel.set_sync_index(frame)
 
     def _set_panel_view_model(self, key: str, view_model: PlaybackViewModel) -> None:
-        """Replace panel content with a PlaybackTriangulationWidget."""
+        """Replace the panel content with a Qt3DPlaybackWidget."""
         # Find the container widget
         container = self._find_container(key)
         if container is None:
             logger.warning(f"Could not find container for key: {key}")
             return
 
-        # Use layout_ref to avoid shadowing built-in 'layout'
         panel_layout: QVBoxLayout | None = container.property("layout_ref")
         placeholder: QLabel | None = container.property("placeholder")
 

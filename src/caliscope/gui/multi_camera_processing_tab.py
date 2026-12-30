@@ -120,8 +120,7 @@ class MultiCameraProcessingTab(QWidget):
     def cleanup(self) -> None:
         """Clean up presenter resources.
 
-        Must be called before tab is destroyed. The parent (MainWidget) is
-        responsible for calling this during reload_workspace or closeEvent.
+        MainWindow calls this before replacing a workspace or closing.
         """
         if self._presenter is not None:
             # The coordinator outlives this tab; drop its connections so they

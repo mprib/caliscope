@@ -9,6 +9,9 @@ These tests validate:
 import logging
 from pathlib import Path
 
+import cv2
+import numpy as np
+import pandas as pd
 import pytest
 
 from caliscope import __root__
@@ -17,6 +20,7 @@ from caliscope.core.calibrate_intrinsics import (
     calibrate_intrinsics,
 )
 from caliscope.core.point_data import ImagePoints
+from caliscope.synthetic.calibration_object import CalibrationObject
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +100,42 @@ class TestCalibrateIntrinsics:
 
         assert result.distortions.shape == (5,)
         assert float(result.distortions[4]) != 0.0
+
+    def test_fisheye_recovers_known_intrinsics(self):
+        """Exercise the fisheye solver with a board seen at different angles and depths."""
+        board = CalibrationObject.planar_grid(rows=6, cols=9, spacing=0.045, origin="center")
+        matrix = np.array([[400.0, 0, 320], [0, 400.0, 240], [0, 0, 1]])
+        distortions = np.array([-0.045, 0.003, 0.0001, 0.0])
+        corners = pd.DataFrame(board.points, columns=["obj_loc_x", "obj_loc_y", "obj_loc_z"])
+        frames = list(range(18))
+        observations = []
+        for i in frames:
+            rotation = np.array([0.4 * np.sin(i), 0.5 * np.cos(i), 0.1 * i])
+            translation = np.array([0.09 * np.cos(2 * i), 0.05 * np.sin(i), 0.58 + 0.06 * np.cos(i)])
+            pixels, _ = cv2.fisheye.projectPoints(board.points[:, None, :], rotation, translation, matrix, distortions)
+            observations.append(
+                corners.assign(
+                    cam_id=0,
+                    sync_index=i,
+                    object_id=0,
+                    keypoint_id=board.keypoint_ids,
+                    img_loc_x=pixels[:, 0, 0],
+                    img_loc_y=pixels[:, 0, 1],
+                )
+            )
+
+        result = calibrate_intrinsics(
+            ImagePoints(pd.concat(observations, ignore_index=True)),
+            cam_id=0,
+            image_size=(640, 480),
+            selected_frames=frames,
+            fisheye=True,
+        )
+
+        # Noise-free projections are rounded to float32 before calibration.
+        np.testing.assert_allclose(result.camera_matrix, matrix, atol=1e-3, rtol=0)
+        assert result.distortions.shape == (4,)
+        assert result.reprojection_error < 1e-3
 
     def test_calibrate_fisheye_rejects_explicit_fix_k3_false(self):
         """Explicit fix_k3=False with fisheye=True raises ValueError in core and CalibrationError in api."""

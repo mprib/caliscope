@@ -53,7 +53,7 @@ from typing import TYPE_CHECKING, Any, Generator
 
 from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.core.aruco_marker import ArucoMarkerSet
-from caliscope.core.bootstrap_pose.bootstrap_extrinsics import (
+from caliscope.core.extrinsics.bootstrap_extrinsics import (
     bootstrap_extrinsics,
     bootstrap_extrinsics_from_linked_points,
     bootstrap_extrinsics_from_object_geometry,

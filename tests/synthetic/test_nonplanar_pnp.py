@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from caliscope.cameras.camera_array import CameraArray, CameraData
-from caliscope.core.bootstrap_pose.pose_network_builder import compute_camera_to_object_poses_pnp
+from caliscope.core.extrinsics.pose_network_builder import compute_camera_to_object_poses_pnp
 from caliscope.core.capture_volume import CaptureVolume
 from caliscope.core.point_data import ImagePoints
 from caliscope.synthetic.scene_factories import box_target_scene

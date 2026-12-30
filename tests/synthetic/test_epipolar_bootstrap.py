@@ -34,7 +34,7 @@ import pandas as pd
 import pytest
 
 from caliscope.cameras.camera_array import CameraData
-from caliscope.core.bootstrap_pose.epipolar_pose_builder import (
+from caliscope.core.extrinsics.epipolar_pose_builder import (
     pooled_correspondences,
     recover_pair_pose,
 )

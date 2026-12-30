@@ -6,7 +6,7 @@ Target runtime: <2 seconds total.
 
 import pytest
 
-from caliscope.core.bootstrap_pose.bootstrap_extrinsics import bootstrap_extrinsics
+from caliscope.core.extrinsics.bootstrap_extrinsics import bootstrap_extrinsics
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.capture_volume import CaptureVolume
 from caliscope.synthetic.calibration_object import CalibrationObject
@@ -183,10 +183,10 @@ class TestIsolatedIslands:
             # Core test: does optimization complete?
             optimized = capture_volume.optimize()
 
+            assert optimized.optimization_status is not None
             print(f"Optimization converged: {optimized.optimization_status.converged}")
             print(f"Reprojection RMSE: {optimized.reprojection_report.overall_rmse:.3f}")
 
-            assert optimized.optimization_status is not None
             # Note: We assert convergence because even with one island,
             # 6 cameras should be enough for stable optimization
             assert optimized.optimization_status.converged

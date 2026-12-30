@@ -15,7 +15,7 @@ from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.point_data import ImagePoints, WorldPoints
 from caliscope.core.capture_volume import CaptureVolume
 from caliscope.core.constraints import ConstraintSet
-from caliscope.core.bootstrap_pose.bootstrap_extrinsics import bootstrap_extrinsics
+from caliscope.core.extrinsics.bootstrap_extrinsics import bootstrap_extrinsics
 from caliscope.synthetic.synthetic_scene import SyntheticScene
 from caliscope.synthetic.scene_factories import default_ring_scene
 from caliscope.synthetic.camera_synthesizer import IntrinsicPerturbation, perturb_intrinsics
@@ -235,7 +235,7 @@ class ExplorerPresenter(QObject):
         """Run the full calibration pipeline in a background thread.
 
         Stages:
-        1. Bootstrap: Stereo calibration -> PairedPoseNetwork -> initial extrinsics
+        1. Bootstrap: Stereo calibration -> StereoPairGraph -> initial extrinsics
         2. Optimize: Bundle adjustment via CaptureVolume.optimize()
         3. Align: Umeyama alignment to ground truth using obj_loc at origin_frame
         """

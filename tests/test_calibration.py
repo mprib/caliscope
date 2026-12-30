@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from caliscope import __root__
-from caliscope.core.bootstrap_pose.pose_network_builder import build_pnp_camera_pose_network
+from caliscope.core.extrinsics.pose_network_builder import build_pnp_camera_pose_network
 from caliscope.helper import copy_contents_to_clean_dest
 from caliscope.core.point_data import ImagePoints
 from caliscope.cameras.camera_array import CameraArray
@@ -34,9 +34,9 @@ def _run_bundle_optimization_test(data: CalibrationTestData):
     else:
         logger.info(f"Using FULL data: {obs_count:,} observations")
 
-    # Build paired pose network (this step is fast regardless of data size)
-    paired_pose_network = build_pnp_camera_pose_network(image_points, camera_array)
-    paired_pose_network.apply_to(camera_array, anchor_cam=8)
+    # Build stereo pair graph (this step is fast regardless of data size)
+    stereo_pair_graph = build_pnp_camera_pose_network(image_points, camera_array)
+    stereo_pair_graph.apply_to(camera_array, anchor_cam=8)
 
     # Create initial capture volume
     world_points = image_points.triangulate(camera_array)

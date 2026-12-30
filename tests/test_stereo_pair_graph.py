@@ -1,8 +1,8 @@
-# tests/test_paired_pose_network.py
+# tests/test_stereo_pair_graph.py
 """
-Regression test for PairedPoseNetwork initialization against gold standard data.
+Regression test for StereoPairGraph initialization against gold standard data.
 
-This test validates that the refactored PairedPoseNetwork produces the same
+This test validates that the refactored StereoPairGraph produces the same
 initial camera extrinsics as the original implementation.
 """
 
@@ -15,9 +15,9 @@ from numpy.typing import NDArray
 import pytest
 
 from caliscope import __root__
-from caliscope.core.bootstrap_pose.paired_pose_network import PairedPoseNetwork
-from caliscope.core.bootstrap_pose.pose_network_builder import build_pnp_camera_pose_network
-from caliscope.core.bootstrap_pose.stereopairs import StereoPair
+from caliscope.core.extrinsics.stereo_pair_graph import StereoPairGraph
+from caliscope.core.extrinsics.pose_network_builder import build_pnp_camera_pose_network
+from caliscope.core.extrinsics.stereopairs import StereoPair
 from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.core.point_data import ImagePoints
 
@@ -85,7 +85,7 @@ def parse_array_string(array_str: str) -> NDArray[np.float64]:
         raise e
 
 
-def verify_results(stereo_graph: PairedPoseNetwork, gold_results: dict):
+def verify_results(stereo_graph: StereoPairGraph, gold_results: dict):
     """
     Compare each estimated camera pair with the reference results.
     Logs the detailed error metrics for EVERY pair to the console.
@@ -206,12 +206,12 @@ def test_stereopair_graph_against_gold_standard():
 
     logger.info("Initiating stereocalibration")
     # Using the same sampling as presumably used in gold standard
-    paired_pose_network = build_pnp_camera_pose_network(image_points, camera_array)
+    stereo_pair_graph = build_pnp_camera_pose_network(image_points, camera_array)
     logger.info("Initializing estimated camera positions based on best daisy-chained stereopairs")
-    paired_pose_network.apply_to(camera_array)
+    stereo_pair_graph.apply_to(camera_array)
 
     # 4. Execute Comparison
-    verify_results(paired_pose_network, gold_stereocal_all_results)
+    verify_results(stereo_pair_graph, gold_stereocal_all_results)
 
 
 def _rotation_about_z(angle_rad: float) -> NDArray[np.float64]:
@@ -239,7 +239,7 @@ def test_apply_to_respects_anchor_cam_zero():
         rotation=_rotation_about_z(np.radians(-10)),
         translation=np.array([0.0, 1.0, 0.0]),
     )
-    network = PairedPoseNetwork.from_raw_estimates({pair_01.pair: pair_01, pair_12.pair: pair_12})
+    network = StereoPairGraph.from_raw_estimates({pair_01.pair: pair_01, pair_12.pair: pair_12})
     camera_array = CameraArray(cameras={cam_id: CameraData(cam_id=cam_id, size=(1920, 1080)) for cam_id in (0, 1, 2)})
 
     network.apply_to(camera_array, anchor_cam=0)

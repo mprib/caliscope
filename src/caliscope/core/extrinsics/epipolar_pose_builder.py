@@ -49,9 +49,9 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from caliscope.cameras.camera_array import CameraArray, CameraData
-from caliscope.core.bootstrap_pose.paired_pose_network import PairedPoseNetwork
-from caliscope.core.bootstrap_pose.pose_network_builder import estimate_pnp_paired_pose_network
-from caliscope.core.bootstrap_pose.stereopairs import StereoPair
+from caliscope.core.extrinsics.stereo_pair_graph import StereoPairGraph
+from caliscope.core.extrinsics.pose_network_builder import build_scored_stereo_pair_graph
+from caliscope.core.extrinsics.stereopairs import StereoPair
 from caliscope.core.point_data import ImagePoints
 
 logger = logging.getLogger(__name__)
@@ -281,7 +281,7 @@ def _assemble_from_scaffold(
 def build_epipolar_pose_network(
     image_points: ImagePoints,
     camera_array: CameraArray,
-) -> PairedPoseNetwork:
+) -> StereoPairGraph:
     """Recover the extrinsic rig from 2D-2D correspondences (no object geometry).
 
     For each candidate scaffold pair, triangulates its cloud in the pair's anchor
@@ -289,7 +289,7 @@ def build_epipolar_pose_network(
     third views best agree with (lowest reprojection residual) wins. This third-
     view validation rejects wrong-but-self-consistent essential estimates that
     slip past cheirality alone near the coplanarity degeneracy. The winning rig is
-    packaged as anchor-relative StereoPairs in a PairedPoseNetwork -- the same
+    packaged as anchor-relative StereoPairs in a StereoPairGraph -- the same
     abstraction the PnP path produces, so bootstrap's apply_to + triangulate flow
     is unchanged. Baseline scale is arbitrary (fixed later by a metric scale cue).
 
@@ -387,4 +387,4 @@ def build_epipolar_pose_network(
             pair = pair.inverted()
         aggregated[pair.pair] = pair
 
-    return estimate_pnp_paired_pose_network(aggregated, camera_array, image_points)
+    return build_scored_stereo_pair_graph(aggregated, camera_array, image_points)

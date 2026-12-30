@@ -12,20 +12,20 @@ import numpy as np
 import rtoml
 
 from caliscope.cameras.camera_array import CameraArray, CameraData
-from caliscope.core.bootstrap_pose.stereopairs import StereoPair
+from caliscope.core.extrinsics.stereopairs import StereoPair
 from caliscope.core.toml_helpers import _list_to_array
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class PairedPoseNetwork:
+class StereoPairGraph:
     """Immutable graph of stereo pair relationships between cameras."""
 
     _pairs: Dict[Tuple[int, int], StereoPair]
 
     @classmethod
-    def from_raw_estimates(cls, raw_pairs: Dict[Tuple[int, int], StereoPair]) -> PairedPoseNetwork:
+    def from_raw_estimates(cls, raw_pairs: Dict[Tuple[int, int], StereoPair]) -> StereoPairGraph:
         """Add inverse transforms and bridge missing pairs through intermediate cameras."""
         all_pairs = raw_pairs.copy()
         inverted_pairs = {(inv := pair.inverted()).pair: inv for pair in all_pairs.values()}
@@ -193,8 +193,8 @@ class PairedPoseNetwork:
             logger.warning(f"Cameras not in the main group remain unposed: {unposed_cam_ids}")
 
     @classmethod
-    def from_toml(cls, path: Path) -> PairedPoseNetwork:
-        """Load PairedPoseNetwork from TOML file.
+    def from_toml(cls, path: Path) -> StereoPairGraph:
+        """Load StereoPairGraph from TOML file.
 
         The file stores only directly calibrated stereo pairs (primary_cam_id <
         secondary_cam_id) with Rodrigues rotation vectors. On load:
@@ -263,7 +263,7 @@ class PairedPoseNetwork:
             raise PersistenceError(f"Failed to load stereo pairs from {path}: {e}") from e
 
     def to_toml(self, path: Path) -> None:
-        """Save PairedPoseNetwork to TOML file.
+        """Save StereoPairGraph to TOML file.
 
         Only stores forward pairs (primary < secondary) to avoid duplication.
         Converts 3x3 rotation matrices to 3x1 Rodrigues vectors.

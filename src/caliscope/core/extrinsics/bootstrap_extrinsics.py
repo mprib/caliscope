@@ -11,8 +11,8 @@ import logging
 from copy import deepcopy
 
 from caliscope.cameras.camera_array import CameraArray
-from caliscope.core.bootstrap_pose.epipolar_pose_builder import build_epipolar_pose_network
-from caliscope.core.bootstrap_pose.pose_network_builder import build_pnp_camera_pose_network
+from caliscope.core.extrinsics.epipolar_pose_builder import build_epipolar_pose_network
+from caliscope.core.extrinsics.pose_network_builder import build_pnp_camera_pose_network
 from caliscope.core.point_data import ImagePoints, _linked_rows_only
 from caliscope.exceptions import CalibrationError
 

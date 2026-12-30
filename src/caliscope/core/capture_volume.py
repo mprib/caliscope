@@ -346,7 +346,7 @@ class CaptureVolume:
             CalibrationError: If points are entirely unlinked, cameras lack
                 intrinsics, cam_ids mismatch, or insufficient stereo pairs exist.
         """
-        from caliscope.core.bootstrap_pose.bootstrap_extrinsics import bootstrap_extrinsics
+        from caliscope.core.extrinsics.bootstrap_extrinsics import bootstrap_extrinsics
 
         image_points = _linked_rows_only(image_points, "CaptureVolume.bootstrap")
         cameras = bootstrap_extrinsics(image_points, camera_array)

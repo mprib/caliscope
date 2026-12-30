@@ -7,9 +7,6 @@ import numpy as np
 
 from caliscope import __root__
 from caliscope.core.bootstrap_pose.pose_network_builder import build_pnp_camera_pose_network
-
-
-# from caliscope.cameras.camera_array_initializer import CameraArrayInitializer
 from caliscope.helper import copy_contents_to_clean_dest
 from caliscope.core.point_data import ImagePoints
 from caliscope.cameras.camera_array import CameraArray

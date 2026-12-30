@@ -2,7 +2,7 @@
 
 Stores quality metrics and frame selection data for intrinsic calibration.
 Reports are stored per-camera in TOML format at:
-    calibration/intrinsic/reports/cam_{N}.toml
+    outputs/intrinsic/reports/cam_{N}.toml
 """
 
 import logging
@@ -27,7 +27,7 @@ class IntrinsicReportRepository:
         """Initialize repository.
 
         Args:
-            reports_dir: Directory for report files (e.g., calibration/intrinsic/reports/)
+            reports_dir: Directory for report files (e.g., outputs/intrinsic/reports/)
         """
         self._reports_dir = reports_dir
 

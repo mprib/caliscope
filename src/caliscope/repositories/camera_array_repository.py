@@ -1,6 +1,5 @@
 """
 Repository for camera array data (intrinsics, extrinsics, metadata).
-Provides atomic operations for individual camera updates.
 """
 
 import logging
@@ -63,9 +62,7 @@ class CameraArrayRepository:
         """
         Save a single camera by loading, updating, and saving the full array.
 
-        This is an atomic operation but inefficient for bulk updates. If profiling
-        shows this as a bottleneck, consider adding a dedicated persistence
-        function for partial updates.
+        For bulk updates, edit the camera array and call save() once.
 
         Args:
             camera: CameraData to save/update

@@ -21,10 +21,6 @@ __repo_issues_url__ = f"{__repo_url__}issues"
 # - Linux:   ~/.local/share/caliscope
 APP_DIR = Path(user_data_dir(appname=__package_name__))
 
-# user_log_dir will be:
-# - Windows: C:\Users\<user>\AppData\Local\caliscope\caliscope\Logs
-# - macOS:   ~/Library/Logs/caliscope
-# - Linux:   ~/.config/caliscope/logs  (or ~/.local/state/... depending on XDG spec)
 LOG_DIR = APP_DIR / "logs"
 LOG_FILE_PATH = LOG_DIR / "caliscope.log"
 

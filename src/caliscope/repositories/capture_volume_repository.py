@@ -1,16 +1,4 @@
-"""
-Repository for CaptureVolume persistence with complete snapshotting.
-
-This module provides atomic save/load operations for calibration data,
-ensuring data integrity when the active calibration changes. Each capture volume
-is self-contained, storing its own copy of the camera array used for processing.
-
-Key design principles:
-- Short-lived instances: Create, use, discard (no state caching)
-- Explicit paths: No knowledge of workspace structure
-- Atomic operations: Temp file + rename pattern prevents corruption
-- Complete snapshots: Camera array is duplicated in each capture volume directory
-"""
+"""Read and write a capture volume snapshot in one directory."""
 
 from pathlib import Path
 import logging
@@ -25,16 +13,10 @@ logger = logging.getLogger(__name__)
 
 
 class CaptureVolumeRepository:
-    """
-    Persistence gateway for CaptureVolume with complete snapshots.
+    """Store the cameras, image points, world points and optional constraints together.
 
-    Each capture volume directory contains:
-    - camera_array.toml: Snapshot of calibration used for processing
-    - image_points.csv: 2D observations
-    - world_points.csv: 3D triangulated points
-
-    The repository is short-lived and should be created per operation to avoid
-    stale state. It delegates all format-specific I/O to the persistence layer.
+    The workspace coordinator keeps this repository across operations so a
+    change of coordinate frame can reuse the existing image points file.
     """
 
     def __init__(self, base_path: Path) -> None:
@@ -42,9 +24,7 @@ class CaptureVolumeRepository:
         Initialize repository for a specific capture volume directory.
 
         Args:
-            base_path: Directory where capture volume components will be stored.
-                      For calibration: workspace/calibration/extrinsic/CHARUCO
-                      For recordings: workspace/recordings/recording_1
+            base_path: Snapshot directory, normally outputs/extrinsic/capture_volume.
         """
         self.base_path = base_path
 
@@ -104,10 +84,10 @@ class CaptureVolumeRepository:
 
     def save(self, capture_volume: CaptureVolume) -> None:
         """
-        Save all capture volume components atomically.
+        Save the snapshot one file at a time.
 
-        Writes data files first, then metadata last to mark capture volume as complete.
-        Uses temp file + rename pattern for atomic metadata write.
+        Skip the image points CSV when both the ImagePoints instance and
+        the file metadata match the last load or save on this repository.
 
         Args:
             capture_volume: CaptureVolume to persist
@@ -117,7 +97,6 @@ class CaptureVolumeRepository:
         """
         try:
             self.base_path.mkdir(parents=True, exist_ok=True)
-            # Save components in order: data first
             capture_volume.camera_array.to_toml(self.camera_array_path)
             image_points_unchanged = (
                 capture_volume.image_points is self._last_saved_image_points

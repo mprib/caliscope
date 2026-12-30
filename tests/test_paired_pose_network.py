@@ -87,7 +87,7 @@ def parse_array_string(array_str: str) -> NDArray[np.float64]:
 
 def verify_results(stereo_graph: PairedPoseNetwork, gold_results: dict):
     """
-    Compares the calculated StereoPairGraph against the gold standard dict.
+    Compare each estimated camera pair with the reference results.
     Logs the detailed error metrics for EVERY pair to the console.
     """
     failures = []
@@ -176,7 +176,7 @@ def verify_results(stereo_graph: PairedPoseNetwork, gold_results: dict):
 
 def test_stereopair_graph_against_gold_standard():
     """
-    Test that StereoPairGraph produces gold-standard initial extrinsics.
+    Check initial camera extrinsics against the reference values.
     """
     # 1. Load gold standard data
     reference_dir = Path(__root__, "tests", "reference", "stereograph_gold_standard")

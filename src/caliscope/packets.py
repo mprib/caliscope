@@ -12,12 +12,10 @@ class PixelFormat(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class PointPacket:
-    """
-    This will be the primary return value of the Tracker
+    """One frame of tracker observations, indexed by object and keypoint.
 
-    Note that obj_loc will generally be `None`. These are the point positions in
-    the object's frame of reference.
-    It has actual values when using the Charuco tracker as these are used in the calibration.
+    Calibration trackers can supply object coordinates for known target
+    geometry. Each image location can also carry a confidence score.
     """
 
     # Using NDArray[Any] because trackers produce various dtypes (int32 for IDs, float32/64 for coords)
@@ -25,15 +23,11 @@ class PointPacket:
     keypoint_id: NDArray[Any]  # which point within the object (corner index, joint index)
     img_loc: NDArray[Any]  # x,y position of tracked point
     obj_loc: NDArray[Any] | None = None  # x,y,z in object frame of reference; primarily for intrinsic calibration
-    confidence: NDArray[Any] | None = None  # may be available in some trackers..include for future
+    confidence: NDArray[Any] | None = None
 
     @property
     def obj_loc_list(self) -> list[list[float | None]]:
-        """
-        if obj loc is none, printing data to a table format will be undermined
-        this creates a list of length len(keypoint_id) that is empty so that a pd.dataframe
-        can be constructed from it.
-        """
+        """Return x, y and z columns with one entry per keypoint, using None for missing geometry."""
         if self.obj_loc is not None:
             obj_loc_x = self.obj_loc[:, 0].tolist()
             obj_loc_y = self.obj_loc[:, 1].tolist()

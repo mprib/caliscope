@@ -5,6 +5,39 @@ on:
   workflow_dispatch:
 
 jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        install: [base]
+        include:
+          - python: "3.12"
+            install: tracking
+          - python: "3.12"
+            install: gui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Qt system libraries
+        if: matrix.install == 'gui'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libegl1 libxkbcommon0
+      - name: Build and exercise the wheel in a clean environment
+        env:
+          INSTALL: ${{ matrix.install }}
+          QT_QPA_PLATFORM: offscreen
+          XDG_DATA_HOME: ${{ runner.temp }}/caliscope-data
+        run: |
+          uv build
+          wheel=$(realpath dist/*.whl)
+          if [ "$INSTALL" != base ]; then wheel="$wheel[$INSTALL]"; fi
+          uv run --no-project --isolated --with "$wheel" python -I tests/check_wheel.py "$INSTALL"
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -12,6 +45,10 @@ jobs:
       fail-fast: true
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        opencv: [5]
+        include:
+          - os: ubuntu-latest
+            opencv: 4
 
     steps:
       - name: Checkout Code
@@ -61,11 +98,18 @@ jobs:
         if: runner.os == 'Linux'
         run: uv run ruff format --check .
 
-      # Parallel test execution with CI-optimized flags
+      - name: Install the minimum supported OpenCV
+        if: matrix.opencv == 4
+        run: uv pip install --no-deps "opencv-python==4.10.0.84"
+
+      # Keep the OpenCV override in place through the test run.
+      - name: Verify OpenCV major version
+        run: uv run --no-sync python -c "import cv2; print(cv2.__version__); assert cv2.__version__.split('.')[0] == '${{ matrix.opencv }}'"
+
       - name: Test with pytest (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum uv run pytest -n auto -v --dist=loadfile --color=yes --tb=short
+        run: xvfb-run --auto-servernum uv run --no-sync pytest -n auto -v --dist=loadfile --color=yes --tb=short
 
       - name: Test with pytest (Windows/macOS)
         if: runner.os != 'Linux'
-        run: uv run pytest -n auto -v --dist=loadfile --color=yes --tb=short
+        run: uv run --no-sync pytest -n auto -v --dist=loadfile --color=yes --tb=short

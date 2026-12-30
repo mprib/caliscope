@@ -6,9 +6,8 @@ After installation, ONNX models appear alongside the built-in trackers in the Re
 
 ## Requirements
 
-!!! info "Requires the `[tracking]` extra"
-    ONNX inference on CPU requires `pip install "caliscope[tracking]"`.
-    The `[gui]` extra includes it automatically.
+For CPU inference, install `caliscope[tracking]` or `caliscope[gui]`.
+For headless tracking on an NVIDIA GPU, install [`caliscope[tracking-gpu]`](installation.md#4-install-caliscope) in a separate environment.
 
 Caliscope loads built-in model cards from the installed package.
 Put only your own cards in the models directory.
@@ -317,4 +316,3 @@ If you successfully use a model not listed here, consider contributing the model
 !!! note "Current limitations"
     The Reconstruct tab tracks one person per camera (the largest detected box).
     Multi-person tracking and cross-camera linking are available from the scripting API; see [Cross-Camera Track Association](track_association.md).
-    For headless scripting, install `"caliscope[tracking-gpu]"` in a separate environment to try CUDA with CPU fallback.

@@ -5,6 +5,34 @@ on:
   workflow_dispatch:
 
 jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        install: [base]
+        include:
+          - python: "3.12"
+            install: tracking
+          - python: "3.12"
+            install: gui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build and exercise the wheel in a clean environment
+        env:
+          INSTALL: ${{ matrix.install }}
+          QT_QPA_PLATFORM: offscreen
+          XDG_DATA_HOME: ${{ runner.temp }}/caliscope-data
+        run: |
+          uv build
+          wheel=$(realpath dist/*.whl)
+          if [ "$INSTALL" != base ]; then wheel="$wheel[$INSTALL]"; fi
+          uv run --no-project --isolated --with "$wheel" python -I tests/check_wheel.py "$INSTALL"
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

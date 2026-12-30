@@ -459,7 +459,7 @@ class WorkspaceCoordinator(QObject):
 
         Requires: intrinsic videos exist for all cameras in the extrinsic set.
         """
-        return self.workspace_guide.all_instrinsic_mp4s_available()
+        return self.workspace_guide.all_intrinsic_mp4s_available()
 
     @property
     def multi_camera_tab_enabled(self) -> bool:

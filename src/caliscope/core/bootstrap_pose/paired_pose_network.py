@@ -26,13 +26,7 @@ class PairedPoseNetwork:
 
     @classmethod
     def from_raw_estimates(cls, raw_pairs: Dict[Tuple[int, int], StereoPair]) -> PairedPoseNetwork:
-        """
-        Create a StereoPairGraph from raw estimates and fill in missing pairs
-        by bridging through intermediate cameras.
-        Matches the legacy CameraArrayInitializer logic exactly.
-        """
-        # Initialize with raw pairs
-        # Legacy behavior: inverted pairs are added to the dictionary
+        """Add inverse transforms and bridge missing pairs through intermediate cameras."""
         all_pairs = raw_pairs.copy()
         inverted_pairs = {(inv := pair.inverted()).pair: inv for pair in all_pairs.values()}
         all_pairs.update(inverted_pairs)
@@ -44,14 +38,11 @@ class PairedPoseNetwork:
             cam_ids_set.add(b)
 
         # Sort cam_ids to ensure deterministic graph construction
-        # Legacy code used: sorted(list(self.camera_array.cameras.keys()))
         cam_ids = sorted(list(cam_ids_set))
 
-        # Iteratively fill gaps using legacy permutation logic
         missing_count_last_cycle = -1
 
         while True:
-            # Replicate _get_missing_stereopairs()
             possible_pairs = list(permutations(cam_ids, 2))
             missing_pairs = [pair for pair in possible_pairs if pair not in all_pairs]
 
@@ -65,11 +56,10 @@ class PairedPoseNetwork:
 
             missing_count_last_cycle = current_missing
 
-            # Legacy logic: Iterate through missing pairs (A, C)
             for cam_id_a, cam_id_c in missing_pairs:
                 best_bridge = None
 
-                # Legacy logic: Iterate through potential bridges X in sorted order
+                # Sorted camera IDs break ties between bridges with equal error.
                 for cam_id_x in cam_ids:
                     pair_a_x_key = (cam_id_a, cam_id_x)
                     pair_x_c_key = (cam_id_x, cam_id_c)
@@ -80,18 +70,15 @@ class PairedPoseNetwork:
 
                         possible_bridge = pair_a_x.link(pair_x_c)
 
-                        # Legacy Comparison: if best is None or old > new (strictly greater)
                         if best_bridge is None or best_bridge.error_score > possible_bridge.error_score:
                             best_bridge = possible_bridge
 
                 if best_bridge is not None:
-                    # Add both directions immediately, matching legacy add_stereopair()
+                    # Later pairs in this pass can use the new bridge in either direction.
                     all_pairs[best_bridge.pair] = best_bridge
                     inverted = best_bridge.inverted()
                     all_pairs[inverted.pair] = inverted
-        # Before: return cls(_pairs=all_pairs)
-        # Add:
-        logger.info(f"StereoPairGraph created with {len(all_pairs)} pairs")
+        logger.info(f"Built {len(all_pairs)} directed camera pairs")
         # Count bridged pairs (those with accumulated error > raw RMSE range)
         raw_errors = [p.error_score for p in raw_pairs.values()]
         max_raw = max(raw_errors) if raw_errors else 0
@@ -111,10 +98,8 @@ class PairedPoseNetwork:
         total_error_score = 0.0
         configured_cameras = {}
 
-        # Get sorted cam_ids to match legacy iteration order
         cam_ids = sorted(list(camera_array.cameras.keys()))
 
-        # Create new CameraData objects (legacy _get_scored_anchored_array behavior)
         for cam_id, cam_data in camera_array.cameras.items():
             configured_cameras[cam_id] = CameraData(
                 cam_id=cam_data.cam_id,
@@ -140,7 +125,6 @@ class PairedPoseNetwork:
             if cam_id == anchor_cam_id:
                 continue
 
-            # Legacy: Direct lookup Anchor -> cam_id
             pair_key = (anchor_cam_id, cam_id)
 
             if pair_key in self._pairs:
@@ -190,7 +174,6 @@ class PairedPoseNetwork:
         """
 
         cam_ids = sorted(camera_array.cameras.keys())
-        # Find largest connected component (Legacy behavior used this to filter main group)
         main_group_cam_ids = self._find_largest_connected_component(cam_ids)
 
         if anchor_cam is not None:
@@ -332,7 +315,6 @@ class PairedPoseNetwork:
         for cam_id in cam_ids:
             if cam_id not in visited:
                 current_component = set()
-                # deque([cam_id]) used in legacy
                 from collections import deque
 
                 q = deque([cam_id])

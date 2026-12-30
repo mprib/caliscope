@@ -1,4 +1,3 @@
-# caliscope/cameras/camera_array_initializer.py
 from __future__ import annotations
 import logging
 from dataclasses import dataclass

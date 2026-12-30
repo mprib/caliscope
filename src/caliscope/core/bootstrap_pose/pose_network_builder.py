@@ -1,5 +1,3 @@
-# caliscope/calibration/array_initialization/pose_network_builder.py
-
 from itertools import combinations
 from numpy.typing import NDArray
 import cv2
@@ -34,7 +32,7 @@ class PoseNetworkBuilder:
     4. Aggregation and network creation
 
     Example:
-        builder = PoseNetworkBuilder(camera_array, point_data)
+        builder = PoseNetworkBuilder(camera_array, image_points)
         network = (
             builder
             .estimate_camera_to_object_poses(min_points=6)
@@ -51,9 +49,7 @@ class PoseNetworkBuilder:
 
         Args:
             camera_array: Camera array with intrinsic calibration
-            point_data: DataFrame with 2D/3D point correspondences
-                       Required columns: sync_index, cam_id, object_id, keypoint_id,
-                                       img_loc_x, img_loc_y, obj_loc_x, obj_loc_y
+            image_points: ImagePoints with known object coordinates for the observed keypoints.
         """
         self.camera_array: CameraArray = camera_array
         self._image_points: ImagePoints = image_points

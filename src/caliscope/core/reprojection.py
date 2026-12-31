@@ -110,6 +110,7 @@ def joint_residuals(
     reproj = errors_xy.ravel()
 
     if constraint_groups_a is not None:
+        assert constraint_groups_b is not None and constraint_distances is not None and constraint_weights is not None
         endpoints_a = points_3d[constraint_groups_a].mean(axis=1)
         endpoints_b = points_3d[constraint_groups_b].mean(axis=1)
         diffs = endpoints_a - endpoints_b

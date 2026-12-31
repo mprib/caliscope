@@ -1,10 +1,12 @@
 # %%
 
+import csv
 import logging
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from caliscope import __root__
 from caliscope.cameras.camera_array import CameraArray
@@ -79,7 +81,42 @@ def test_export(tmp_path: Path):
     header = dict(zip(lines[1].split("\t"), lines[2].split("\t")))
     data_rows = [line for line in lines[5:] if line.strip()]
     assert int(header["NumFrames"]) == int(header["OrigNumFrames"]) == len(data_rows)
-    # %%
+
+    markers = lines[3].split("\t")[2::3]
+    assert set(markers) == set(xyz["keypoint_id"].astype(str))
+    assert int(header["NumMarkers"]) == len(markers)
+    assert len(data_rows) == xyz["sync_index"].nunique()
+    source = xyz.set_index(["sync_index", "keypoint_id"])[["x_coord", "y_coord", "z_coord"]]
+    for line in data_rows:
+        frame, _, *values = line.split("\t")
+        expected = source.loc[int(frame)].reindex([int(marker) for marker in markers])
+        np.testing.assert_array_equal(np.array(values, dtype=float).reshape(-1, 3), expected.to_numpy())
+
+
+def test_trc_keeps_named_triplets_together(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    tracker = _make_tracker(original_session_path)
+    names = {0: "hip_z_tip", 1: "hip", 2: "face_1"}
+    monkeypatch.setattr(tracker, "get_point_name", names.__getitem__)
+    xyz = pd.DataFrame(
+        [
+            (42, 0, 1, 2, 3, 8.0),
+            (42, 1, 4, 5, 6, 8.0),
+            (42, 2, 7, 8, 9, 8.0),
+            (87, 1, 10, 11, 12, 8.125),
+        ],
+        columns=["sync_index", "keypoint_id", "x_coord", "y_coord", "z_coord", "frame_time"],
+    )
+    path = tmp_path / "named.trc"
+    xyz_to_trc(xyz, tracker, path)
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.reader(stream, delimiter="\t"))
+    assert rows[2][2:4] == ["2", "2"]
+    assert rows[3] == ["Frame#", "Time", "hip", "", "", "hip_z_tip", "", ""]
+    assert rows[4] == ["", "", "X1", "Y1", "Z1", "X2", "Y2", "Z2"]
+    np.testing.assert_array_equal(
+        np.array(rows[6:], dtype=float),
+        [[42, 0, 4, 5, 6, 1, 2, 3], [87, 0.125, 10, 11, 12, np.nan, np.nan, np.nan]],
+    )
 
 
 def test_gap_fill_pipeline_accuracy(tmp_path: Path):

@@ -11,7 +11,6 @@ uv pip install "caliscope[tracking]" # adds ONNX pose tracking for headless scri
 uv pip install "caliscope[gui]"      # adds desktop app, 3D visualization, and pose tracking
 ```
 
-Everything below uses the `caliscope.api` module.
 A complete working script is in `scripts/demo_api.py`.
 For a complete pose-based calibration recipe using a person and RTMPose, see [Pose-Based Calibration](pose_based_calibration.md).
 
@@ -430,15 +429,50 @@ Only posed cameras are written, with rotations as Rodrigues vectors.
 The `[metadata]` error value is a placeholder (`0.0`).
 `save` does not write this file.
 
-## Track a primary person before pose estimation
+## Select one person per camera
 
-For human recordings, you can select one person's box track before estimating keypoints:
+Use this workflow when one person covers the most image area in every camera.
+Caliscope chooses a track independently in each view and assigns it `object_id` 0.
+It does not check that the cameras chose the same person.
+To match people across calibrated cameras, see [Cross-Camera Track Association](track_association.md).
+
+Both examples use the same videos, timing and Halpe26 model.
+Replace the paths and camera IDs with those from your recording.
+The example assumes the videos start at the same instant, so each camera uses frame 0 as its anchor.
+The setup downloads any missing pose and detector weights.
 
 ```python
-from caliscope.api import BoxTracks, FrameTimestamps, ImagePoints, track_objects_and_keypoints
+from importlib.resources import files
+from pathlib import Path
 
-assert pose_tracker.detector is not None  # Halpe26 cards include a person detector
-timestamps: FrameTimestamps = FrameTimestamps.from_videos(videos, anchors={cam_id: 0 for cam_id in videos})
+from caliscope import MODELS_DIR
+from caliscope.api import BoxTracks, FrameTimestamps, ImagePoints
+from caliscope.trackers.model_card import ModelCard
+from caliscope.trackers.model_download import download_and_extract_model
+from caliscope.trackers.onnx_tracker import OnnxTracker
+
+videos = {
+    0: Path("recording/cam_0.mp4"),
+    1: Path("recording/cam_1.mp4"),
+    2: Path("recording/cam_2.mp4"),
+}
+timestamps = FrameTimestamps.from_videos(videos, anchors={cam_id: 0 for cam_id in videos})
+card_path = Path(str(files("caliscope.trackers.model_cards"))) / "rtmpose_l_halpe26.toml"
+card = ModelCard.from_toml(card_path, models_dir=MODELS_DIR)
+for missing in card.missing_downloads:
+    download_and_extract_model(missing, MODELS_DIR)
+pose_tracker = OnnxTracker(card)
+assert pose_tracker.detector is not None
+```
+
+### Estimate keypoints for all tracks in one pass
+
+Use `track_objects_and_keypoints` to decode each video once.
+This example estimates keypoints for all tracks at every fourth synchronized moment, then keeps the primary track in each camera.
+
+```python
+from caliscope.api import track_objects_and_keypoints
+
 box_tracks: BoxTracks
 all_points: ImagePoints
 box_tracks, all_points = track_objects_and_keypoints(
@@ -453,14 +487,18 @@ subject_boxes: BoxTracks = box_tracks.exclude_edge_boxes(margin_px=24).primary_t
 image_points: ImagePoints = all_points.filter_to_boxes(subject_boxes)
 ```
 
-`track_objects_and_keypoints` decodes each video once and returns boxes and keypoints for every track.
-`filter_to_boxes` keeps the keypoints whose box is in `subject_boxes` and copies each box's `object_id` onto them, in memory.
-Before that step, every keypoint carries its track's negative (unlinked) `object_id`.
+`all_points` retains keypoints for every track with its original negative (unlinked) `object_id`.
+`filter_to_boxes` selects keypoints in memory and assigns each one the `object_id` of its box.
+Use boxes and keypoints from the same tracking run.
 
-To estimate keypoints only in selected boxes, run tracking first and reread the videos for keypoint inference:
+### Select boxes before estimating keypoints
+
+For this alternative, start from the same setup and skip the one-pass example.
+The first pass tracks boxes.
+The second reads the videos again to estimate keypoints in the selected boxes.
 
 ```python
-from caliscope.api import BoxTracks, ImagePoints, estimate_keypoints, track_objects
+from caliscope.api import estimate_keypoints, track_objects
 
 box_tracks: BoxTracks = track_objects(videos, pose_tracker.detector, timestamps=timestamps, frame_step=4)
 subject_boxes: BoxTracks = box_tracks.exclude_edge_boxes(margin_px=24).primary_tracks()
@@ -468,6 +506,8 @@ image_points: ImagePoints = estimate_keypoints(
     videos, pose_tracker, subject_boxes, min_confidence=pose_tracker.card.confidence_threshold
 )
 ```
+
+### Timing and track selection
 
 `BoxTracks` stores observed boxes, camera-local track IDs, source frame indices, image dimensions and inference rotations.
 The `timestamps` argument determines `sync_index` and `frame_time`.
@@ -477,19 +517,19 @@ With `FrameTimestamps.from_videos(videos, anchors=...)`, frame `i` gets timestam
 Frames before the anchor have negative times.
 Choose anchors known to show the same instant across cameras.
 This workflow does not infer timing offsets or stretch video durations.
+
 `primary_tracks` keeps the track whose boxes cover the most image area in each camera, counting each pixel once, and gives its boxes `object_id` 0.
-It assumes the largest track in every camera shows the same person and does not check that across cameras.
 Filtering returns a new container, leaving the original available for inspection.
 `exclude_edge_boxes` drops boxes touching a border margin in original image pixels (default `24`) to keep border-clipped detections out of calibration.
-The keypoint pass uses the saved frame correspondence and rotations; it does not independently resynchronize the videos.
-The supplied detector and pose tracker are shared across camera workers and must support concurrent inference; each camera has its own box-association state.
+`estimate_keypoints` uses the frame indices, times and rotations stored in the selected boxes.
+Camera workers share the detector and pose tracker, so both must support concurrent inference.
+Each camera tracks its own boxes.
 
 Use `box_tracks.to_csv(path)` and `BoxTracks.from_csv(path)` to save and reload the box stage.
 When the tracker detects nothing, `track_objects`, `track_objects_and_keypoints`, and `estimate_keypoints` return empty containers with their usual schema.
 No source gaps are filled.
 `extract_image_points` and `extract_image_points_multicam` raise `CalibrationError` when the tracker detects nothing.
 See [pose-based calibration](pose_based_calibration.md) for model setup, recording assumptions and the complete workflow.
-To link several people across calibrated cameras, see [cross-camera track association](track_association.md), which also covers `sample_keyframe_boxes` and `filter_to_boxes` on association samples.
 
 ## Triangulate with calibrated cameras
 

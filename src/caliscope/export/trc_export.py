@@ -46,59 +46,23 @@ def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path) -> None:
     Will save a .trc file in the same folder as the long xyz data.
     Uses frame_time from the xyz DataFrame directly (carried through from triangulation).
     """
-    # create xyz_labelled file to provide input for trc creation
-    xyz_labelled = xyz_to_wide_labelled(xyz, tracker)
+    wide = xyz_to_wide_labelled(xyz, tracker)
+    # A marker can itself contain underscores. Use one order for the header and data.
+    tracked_points = sorted({col.rsplit("_", 1)[0] for col in wide.columns if not col.startswith("face")})
+    coordinates = [f"{marker}_{axis}" for marker in tracked_points for axis in ("x", "y", "z")]
+    trajectories = wide.reindex(columns=coordinates)
 
-    # Get mean frame_time per sync_index directly from xyz data
     sync_time = xyz.groupby("sync_index")["frame_time"].mean()
-
-    # Shift times so that it starts at zero
-    min_time = sync_time.min()
-    sync_time = round(sync_time - min_time, 3)
-    xyz_labelled.insert(1, "mean_frame_time", sync_time)
-    # %%
-
-    # Calculate time differences between consecutive frames
-    xyz_labelled.sort_values(by="mean_frame_time", inplace=True)
-    xyz_labelled["time_diff"] = xyz_labelled["mean_frame_time"].diff()
-
-    # Calculate frame rate for each pair of frames (avoid division by zero)
-    xyz_labelled["frame_rate"] = xyz_labelled["time_diff"].apply(lambda x: 1 / x if x != 0 else 0)
-
-    # Calculate mean frame rate (drop the first value which is NaN due to the diff operation)
-    mean_frame_rate = xyz_labelled["frame_rate"].dropna().mean()
-
-    # Rename 'sync_index' to 'Frame' and 'mean_frame_time' to 'Time'
-    xyz_labelled = xyz_labelled.reset_index()  # need sync_index to be just a regular column
-    xyz_labelled.rename(columns={"sync_index": "Frame", "mean_frame_time": "Time"}, inplace=True)
-    xyz_labelled.drop(columns=["time_diff", "frame_rate"], inplace=True)  # no longer needed
-
-    # Make sure all following fields are in alphabetical order
-    # First, get the columns to be sorted, i.e., all columns excluding 'Frame' and 'Time'
-    cols_to_sort = xyz_labelled.columns.tolist()[2:]
-    cols_to_sort = [col for col in cols_to_sort if not col.startswith("face")]
-
-    # Now, sort these columns
-    cols_to_sort.sort()
-    # Now, create the final column order and rearrange the DataFrame
-    final_col_order = ["Frame", "Time"] + cols_to_sort
-    xyz_labelled = xyz_labelled[final_col_order]
-
-    # trying a fix...
-    xyz_labelled["Frame"] = xyz_labelled["Frame"].astype(int)
-
-    # Get column names from dataframe
-    columns = xyz_labelled.columns
-
-    # Remove '_x', '_y', and '_z' suffixes and get unique names
-    tracked_points = list(set([col.rsplit("_", 1)[0] for col in columns if col.endswith(("_x", "_y", "_z"))]))
-    tracked_points.sort()
+    trajectories.insert(0, "Time", (sync_time - sync_time.min()).round(3))
+    trajectories.sort_values("Time", inplace=True)
+    intervals = trajectories["Time"].diff()
+    mean_frame_rate = intervals.apply(lambda dt: 1 / dt if dt != 0 else 0).mean()
 
     num_markers = len(tracked_points)
     data_rate = int(mean_frame_rate)
     units = "m"
     orig_data_start_frame = 0
-    num_frames = len(xyz_labelled)
+    num_frames = len(trajectories)
 
     trc_path = Path(target_path.parent, f"{target_path.stem}.trc")
     trc_filename = str(trc_path)
@@ -122,11 +86,11 @@ def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path) -> None:
         tsv_writer.writerow(
             [
                 data_rate,
-                int(mean_frame_rate),
+                data_rate,
                 num_frames,
                 num_markers,
                 units,
-                int(mean_frame_rate),
+                data_rate,
                 orig_data_start_frame,
                 num_frames,
             ]
@@ -150,18 +114,7 @@ def xyz_to_trc(xyz: pd.DataFrame, tracker: Tracker, target_path: Path) -> None:
 
         tsv_writer.writerow(header_names)
 
-        # the .trc fileformat expects a blank fourth line
-        tsv_writer.writerow("")
-
-        # and finally actually write the trajectories
-        # get_loc returns int for single column names (slice/array only for multi-index)
-        frame_col_loc = xyz_labelled.columns.get_loc("Frame")
-        assert isinstance(frame_col_loc, int)
-        frame_index = frame_col_loc
-        for row in range(0, len(xyz_labelled)):
-            row_data = xyz_labelled.iloc[row].tolist()
-
-            # Convert the 'Frame' column value to int to satisfy trc format requirements
-            row_data[frame_index] = int(row_data[frame_index])
-
-            tsv_writer.writerow(row_data)
+        tsv_writer.writerow([])
+        # The sync index supplies the frame number.
+        for frame, *values in trajectories.itertuples(index=True, name=None):
+            tsv_writer.writerow([int(frame), *values])

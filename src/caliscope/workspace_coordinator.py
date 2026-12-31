@@ -459,7 +459,7 @@ class WorkspaceCoordinator(QObject):
 
         Requires: intrinsic videos exist for all cameras in the extrinsic set.
         """
-        return self.workspace_guide.all_instrinsic_mp4s_available()
+        return self.workspace_guide.all_intrinsic_mp4s_available()
 
     @property
     def multi_camera_tab_enabled(self) -> bool:
@@ -1050,7 +1050,7 @@ class WorkspaceCoordinator(QObject):
 
         Factory method that assembles the presenter with all required dependencies.
         The caller is responsible for:
-        - Calling set_recording_dir() and set_cameras() to configure
+        - Calling set_extrinsic_source() and set_cameras() for the extraction tab
         - Managing presenter lifecycle (cleanup on tab close)
 
         Returns:

@@ -1,12 +1,9 @@
 """Pure functions for intrinsic camera calibration.
 
 This module provides stateless functions for calibrating camera intrinsic
-parameters (camera matrix and distortion coefficients) from charuco corner
+parameters (camera matrix and distortion coefficients) from calibration target
 observations. These functions have no side effects and return immutable
 results.
-
-The design follows "Level 1 purity": pure functions that return results,
-with mutation handled by the caller (typically a Presenter or Controller).
 
 Main entry point: `run_intrinsic_calibration()` orchestrates the complete
 workflow and returns an `IntrinsicCalibrationOutput` containing both the

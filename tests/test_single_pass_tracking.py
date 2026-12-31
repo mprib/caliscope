@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.core.box_tracks import BoxTracks
 from caliscope.core.object_tracking import (
     estimate_keypoints,
@@ -23,6 +24,7 @@ from caliscope.core.point_data import ImagePoints
 from caliscope.core.reidentification_embeddings import ReidentificationEmbeddings
 from caliscope.core.track_association import associate_tracks
 from caliscope.packets import PixelFormat
+from tests.synthetic.tracked_scene import embeddings_by_true_object
 
 
 def _box_row(
@@ -267,6 +269,86 @@ def test_track_objects_and_keypoints_parity_with_two_pass(tmp_path: Path, rotati
     np.testing.assert_allclose(df1["img_loc_y"].to_numpy(), df2["img_loc_y"].to_numpy(), atol=atol)
 
 
+def test_single_pass_matches_separate_inference_through_triangulation(tmp_path: Path) -> None:
+    class Detector:
+        def detect(self, frame: np.ndarray, min_score: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+            # Camera 2 sees a bystander first, so the subject has different local track IDs.
+            if frame.shape[1] == 160:
+                boxes = [[8, 54, 48, 94], [60, 28, 100, 68]]
+            else:
+                boxes = [[34, 28, 74, 68]]
+            return np.array(boxes, dtype=np.float32), np.full(len(boxes), 0.95, dtype=np.float32)
+
+    class Keypoints:
+        pixel_format = PixelFormat.BGR
+
+        def keypoints_in_box(
+            self, frame: np.ndarray, box: tuple[float, float, float, float]
+        ) -> tuple[np.ndarray, np.ndarray]:
+            offsets = np.array([[20, 10], [15, 20], [20, 20], [25, 20], [20, 30]])
+            return offsets + box[:2], np.full(5, 0.95)
+
+    widths = {2: 160, 7: 128}
+    videos = {
+        cam_id: _write_synthetic_video(tmp_path / f"cam_{cam_id}.mp4", n_frames=24, width=width)
+        for cam_id, width in widths.items()
+    }
+    timestamps = FrameTimestamps.from_videos(videos)
+    # Parallel cameras, 0.4 m apart. At 100 px focal length, 10 px disparity gives 4 m depth.
+    cameras = CameraArray(
+        {
+            cam_id: CameraData(
+                cam_id=cam_id,
+                size=(width, 96),
+                matrix=np.array([[100.0, 0, width / 2], [0, 100.0, 48], [0, 0, 1]]),
+                distortions=np.zeros(5),
+                rotation=np.eye(3),
+                translation=np.array([0.0 if cam_id == 2 else -0.4, 0.0, 0.0]),
+            )
+            for cam_id, width in widths.items()
+        }
+    )
+    detector, tracker = Detector(), Keypoints()
+    min_confidence = 0.3
+    truth = {(2, 1): 1, (2, 2): 0, (7, 1): 0}
+
+    def reconstruct(boxes: BoxTracks, all_points: ImagePoints | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+        def points_for(selection: BoxTracks) -> ImagePoints:
+            if all_points is not None:
+                return all_points.filter_to_boxes(selection)
+            return estimate_keypoints(videos, tracker, selection, min_confidence=min_confidence)
+
+        sampled_boxes = boxes.sample_for_association(frames_per_track=12)
+        sampled_points = points_for(sampled_boxes)
+        sampled_counts = sampled_points.df.groupby(["cam_id", "track_id"])["sync_index"].nunique()
+        assert sampled_counts.to_dict() == dict.fromkeys(truth, 12)
+        embeddings = embeddings_by_true_object(sampled_points, truth)
+        associations = associate_tracks(sampled_points, cameras, boxes, embeddings)
+        assert set(associations.linked[["cam_id", "track_id", "object_id"]].itertuples(index=False, name=None)) == {
+            (2, 2, 0),
+            (7, 1, 0),
+        }
+        assert associations.unresolved[["cam_id", "track_id"]].values.tolist() == [[2, 1]]
+
+        linked_points = points_for(boxes.apply_associations(associations))
+        points = linked_points.df.set_index(["cam_id", "sync_index", "track_id", "keypoint_id"]).sort_index()
+        world = linked_points.triangulate(cameras).df.set_index(["sync_index", "object_id", "keypoint_id"]).sort_index()
+        return points.sort_index(axis=1), world
+
+    separate = track_objects(videos, detector, timestamps=timestamps)
+    expected_points, expected_world = reconstruct(separate)
+    boxes, all_points = track_objects_and_keypoints(
+        videos, detector, tracker, timestamps=timestamps, min_confidence=min_confidence
+    )
+    points, world = reconstruct(boxes, all_points)
+    pd.testing.assert_frame_equal(points, expected_points, check_exact=True)
+    pd.testing.assert_frame_equal(world, expected_world, check_exact=True)
+    assert len(points) == 2 * 24 * 5
+    assert world.index.equals(pd.MultiIndex.from_product([range(24), [0], range(5)]))
+    xyz = [[0, -0.4, 4], [-0.2, 0, 4], [0, 0, 4], [0.2, 0, 4], [0, 0.4, 4]]
+    np.testing.assert_allclose(world[["x_coord", "y_coord", "z_coord"]], np.tile(xyz, (24, 1)), atol=1e-6)
+
+
 def test_track_objects_and_keypoints_guards(tmp_path: Path) -> None:
     v0 = _write_synthetic_video(tmp_path / "cam_0.mp4", n_frames=5, gop_size=5)
     videos = {0: v0}
@@ -356,8 +438,6 @@ def test_track_mean_vectors_normalizes_and_guards_zero_norm() -> None:
 
 
 def test_associate_tracks_rejects_cross_recording_embeddings_with_disjoint_sync_indices() -> None:
-    from caliscope.cameras.camera_array import CameraArray, CameraData
-
     k = np.array([[500.0, 0.0, 50.0], [0.0, 500.0, 50.0], [0.0, 0.0, 1.0]])
     d = np.zeros(5)
     cams = CameraArray(

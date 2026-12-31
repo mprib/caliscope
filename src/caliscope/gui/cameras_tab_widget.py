@@ -309,7 +309,7 @@ class CamerasTabWidget(QWidget):
 
         Note: closeEvent is NOT reliable for tab widgets because
         removeTab() + deleteLater() doesn't trigger closeEvent.
-        The parent (MainWidget) must call this during reload_workspace.
+        MainWindow calls this before replacing a workspace or closing.
         """
         # The coordinator outlives this tab; drop its connections so they never
         # fire into discarded widgets or presenters.

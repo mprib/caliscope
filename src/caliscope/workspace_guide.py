@@ -807,7 +807,7 @@ class WorkspaceGuide:
         """Return the authoritative list of camera IDs from the extrinsic source."""
         return self.expected_extrinsic_cam_ids()
 
-    def all_instrinsic_mp4s_available(self) -> bool:
+    def all_intrinsic_mp4s_available(self) -> bool:
         """Check if intrinsic videos exist for every camera in the expected extrinsic set."""
         expected_cam_ids = self.expected_extrinsic_cam_ids()
         if not expected_cam_ids:

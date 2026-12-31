@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 from caliscope import __root__
-from caliscope.core.bootstrap_pose.bootstrap_extrinsics import bootstrap_extrinsics
+from caliscope.core.extrinsics.bootstrap_extrinsics import bootstrap_extrinsics
 from caliscope.helper import copy_contents_to_clean_dest
 from caliscope.core.point_data import ImagePoints
 from caliscope.core.capture_volume import CaptureVolume

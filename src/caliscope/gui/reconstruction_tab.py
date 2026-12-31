@@ -2,9 +2,6 @@
 
 Glue layer: the Tab creates its presenter through the coordinator factory,
 forwards coordinator signals to the presenter, and owns their lifecycle.
-
-Call site responsibility (e.g., MainWidget):
-    tab = ReconstructionTab(coordinator)
 """
 
 from __future__ import annotations

@@ -100,8 +100,7 @@ class ExtrinsicCalibrationTab(QWidget):
     def cleanup(self) -> None:
         """Clean up presenter and view resources.
 
-        Must be called before tab is destroyed. The parent (MainWidget) is
-        responsible for calling this during reload_workspace or closeEvent.
+        MainWindow calls this before replacing a workspace or closing.
         """
         # The coordinator outlives this tab, so drop the status_changed
         # connection before discarding the presenter to avoid firing into it.

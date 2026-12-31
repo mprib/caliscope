@@ -8,8 +8,8 @@ import pytest
 
 from caliscope import __root__
 from caliscope.cameras.camera_array import CameraArray, CameraData
-from caliscope.core.bootstrap_pose.pose_network_builder import build_pnp_camera_pose_network
-from caliscope.core.bootstrap_pose.paired_pose_network import PairedPoseNetwork
+from caliscope.core.extrinsics.pose_network_builder import build_pnp_camera_pose_network
+from caliscope.core.extrinsics.stereo_pair_graph import StereoPairGraph
 from caliscope.core.point_data import ImagePoints
 from caliscope.exceptions import CalibrationError
 from caliscope.helper import copy_contents_to_clean_dest
@@ -138,21 +138,21 @@ def test_missing_extrinsics(tmp_path: Path):
 
     # === RUN STEREO CALIBRATION WITH DEBUG LOGGING ===
 
-    paired_pose_network: PairedPoseNetwork = build_pnp_camera_pose_network(image_points, camera_array)
+    stereo_pair_graph: StereoPairGraph = build_pnp_camera_pose_network(image_points, camera_array)
 
     # === INSPECT THE GRAPH STATE ===
     print("\n" + "=" * 80)
     print("POST-CALIBRATION GRAPH INSPECTION")
     print("=" * 80)
 
-    print(f"\nGraph contains {len(paired_pose_network._pairs)} pairs:")
-    for (src, dst), pair in sorted(paired_pose_network._pairs.items()):
+    print(f"\nGraph contains {len(stereo_pair_graph._pairs)} pairs:")
+    for (src, dst), pair in sorted(stereo_pair_graph._pairs.items()):
         print(f"  {src}→{dst}: RMSE={pair.error_score:.4f}")
 
     # Check for critical pairs
     critical_pairs = [(3, 4), (2, 4), (4, 3), (4, 2)]
     for src, dst in critical_pairs:
-        pair = paired_pose_network.get_pair(src, dst)
+        pair = stereo_pair_graph.get_pair(src, dst)
         if pair:
             print(f"✓ Pair {src}→{dst} exists: RMSE={pair.error_score:.4f}")
         else:
@@ -161,7 +161,7 @@ def test_missing_extrinsics(tmp_path: Path):
     print("=" * 80)
 
     # === APPLY GRAPH AND LOG EVERY STEP ===
-    paired_pose_network.apply_to(camera_array)
+    stereo_pair_graph.apply_to(camera_array)
     logger.info("Camera Poses estimated from stereocalibration")
 
     # should have posed all cameras but 4 and 5 (4 is ignored)

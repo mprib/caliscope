@@ -439,7 +439,7 @@ def _count_firing_cross_face_rows(world_df: pd.DataFrame, distances: tuple[Dista
     """Count cross-object constraint rows with at least one firing sync index.
 
     A row fires at sync_index s when both endpoints have a triangulated world
-    point at s — the same join build_constraint_arrays performs.
+    point at s. CaptureVolume._build_constraint_arrays uses the same join.
     """
     lookup: dict[tuple[int, int], set[int]] = {}
     for si, oid, kid in zip(world_df["sync_index"], world_df["object_id"], world_df["keypoint_id"]):

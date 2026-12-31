@@ -384,7 +384,7 @@ class TestCameraFilenamesConvention:
         guide = WorkspaceGuide(ws, inputs=loaded)
         assert guide.expected_extrinsic_cam_ids() == [0, 1]
         assert guide.all_extrinsic_mp4s_available()
-        assert guide.all_instrinsic_mp4s_available()
+        assert guide.all_intrinsic_mp4s_available()
 
         ext_vs = guide.extrinsic_video_set()
         assert ext_vs.videos[0] == ext_ext / "front.mp4"

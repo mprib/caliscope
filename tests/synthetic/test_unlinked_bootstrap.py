@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import caliscope.core.bootstrap_pose.bootstrap_extrinsics as bootstrap_module
+import caliscope.core.extrinsics.bootstrap_extrinsics as bootstrap_module
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.point_data import ImagePoints
 from caliscope.exceptions import CalibrationWarning

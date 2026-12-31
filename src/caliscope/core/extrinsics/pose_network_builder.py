@@ -1,5 +1,3 @@
-# caliscope/calibration/array_initialization/pose_network_builder.py
-
 from itertools import combinations
 from numpy.typing import NDArray
 import cv2
@@ -10,8 +8,8 @@ import logging
 from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
-from caliscope.core.bootstrap_pose.paired_pose_network import PairedPoseNetwork
-from caliscope.core.bootstrap_pose.stereopairs import StereoPair
+from caliscope.core.extrinsics.stereo_pair_graph import StereoPairGraph
+from caliscope.core.extrinsics.stereopairs import StereoPair
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.point_data import ImagePoints
 
@@ -25,24 +23,24 @@ DEFAULT_GOLD_STANDARD_BOARDS = 10
 
 class PoseNetworkBuilder:
     """
-    Fluent builder for creating PairedPoseNetwork from camera array and point data.
+    Build a StereoPairGraph from a camera array and image points.
 
     This class encapsulates the multi-stage PnP pose estimation pipeline:
     1. Camera-to-object pose estimation
     2. Relative pose computation
     3. Outlier filtering
-    4. Aggregation and network creation
+    4. Aggregation and graph construction
 
     Example:
-        builder = PoseNetworkBuilder(camera_array, point_data)
-        network = (
+        builder = PoseNetworkBuilder(camera_array, image_points)
+        graph = (
             builder
             .estimate_camera_to_object_poses(min_points=6)
             .estimate_relative_poses()
             .filter_outliers(threshold=1.5)
             .build()
         )
-        network.apply_to(camera_array)
+        graph.apply_to(camera_array)
     """
 
     def __init__(self, camera_array: CameraArray, image_points: ImagePoints) -> None:
@@ -51,9 +49,7 @@ class PoseNetworkBuilder:
 
         Args:
             camera_array: Camera array with intrinsic calibration
-            point_data: DataFrame with 2D/3D point correspondences
-                       Required columns: sync_index, cam_id, object_id, keypoint_id,
-                                       img_loc_x, img_loc_y, obj_loc_x, obj_loc_y
+            image_points: ImagePoints with known object coordinates for the observed keypoints.
         """
         self.camera_array: CameraArray = camera_array
         self._image_points: ImagePoints = image_points
@@ -65,7 +61,7 @@ class PoseNetworkBuilder:
         self._relative_poses: dict[tuple[tuple[int, int], int, int], StereoPair] | None = None
         self._filtered_poses: dict[tuple[int, int], list[StereoPair]] | None = None
         self._aggregated_poses: dict[tuple[int, int], StereoPair] | None = None
-        self._pnp_network: PairedPoseNetwork | None = None
+        self._stereo_pair_graph: StereoPairGraph | None = None
 
         # Simple state tracking, no error accumulation
         self._state: str = "initialized"
@@ -103,7 +99,7 @@ class PoseNetworkBuilder:
         self._relative_poses = None
         self._filtered_poses = None
         self._aggregated_poses = None
-        self._pnp_network = None
+        self._stereo_pair_graph = None
 
         try:
             self._camera_to_object_poses = compute_camera_to_object_poses_pnp(
@@ -181,35 +177,35 @@ class PoseNetworkBuilder:
 
         return self
 
-    def build(self) -> PairedPoseNetwork:
+    def build(self) -> StereoPairGraph:
         """
-        Step 3: Aggregate poses and create PairedPoseNetwork with RMSE scores.
+        Step 3: Aggregate poses and create a StereoPairGraph with RMSE scores.
 
         Requires: filter_outliers() must be called first.
 
         Returns:
-            Configured PairedPoseNetwork ready for application to camera array
+            Configured StereoPairGraph ready for application to camera array
         """
-        logger.info("=" * 20 + " Step 3: Build PairedPoseNetwork " + "=" * 20)
+        logger.info("=" * 20 + " Step 3: Build StereoPairGraph " + "=" * 20)
 
         if self._filtered_poses is None:
             raise RuntimeError("Must call filter_outliers() first")
 
         try:
             self._aggregated_poses = aggregate_poses(self._filtered_poses)
-            self._pnp_network = estimate_pnp_paired_pose_network(
+            self._stereo_pair_graph = build_scored_stereo_pair_graph(
                 self._aggregated_poses, self.camera_array, self._image_points
             )
             self._state = "built"
-            logger.info(f"Successfully built PairedPoseNetwork with {len(self._pnp_network._pairs)} pairs")
-            return self._pnp_network
+            logger.info(f"Successfully built StereoPairGraph with {len(self._stereo_pair_graph._pairs)} pairs")
+            return self._stereo_pair_graph
         except Exception as e:
-            logger.error(f"Failed to build PairedPoseNetwork: {e}")
+            logger.error(f"Failed to build StereoPairGraph: {e}")
             raise
 
 
-def build_pnp_camera_pose_network(image_points: ImagePoints, camera_array: CameraArray) -> PairedPoseNetwork:
-    """Stereo-pair network from PnP against known object geometry (obj_loc).
+def build_pnp_camera_pose_network(image_points: ImagePoints, camera_array: CameraArray) -> StereoPairGraph:
+    """Stereo pair graph from PnP against known object geometry (obj_loc).
 
     Resections each camera against the target at every shared moment, then
     aggregates relative poses per camera pair after IQR outlier rejection.
@@ -588,18 +584,18 @@ def aggregate_poses(filtered_poses: dict[tuple[int, int], list[StereoPair]]) -> 
     return aggregated
 
 
-def estimate_pnp_paired_pose_network(
+def build_scored_stereo_pair_graph(
     aggregated_pairs_wo_rmse: dict[tuple[int, int], StereoPair], camera_array: CameraArray, image_points: ImagePoints
-) -> PairedPoseNetwork:
+) -> StereoPairGraph:
     """
-    Create a PairedPoseNetwork from aggregated stereo pairs with RMSE scores.
+    Create a StereoPairGraph from aggregated stereo pairs with RMSE scores.
 
     Calculates the Stereo RMSE for each pair and populates the error_score field.
 
     Returns:
-        PairedPoseNetwork ready for use in camera array initialization
+        StereoPairGraph ready for use in camera array initialization
     """
-    logger.info("Creating PairedPoseNetwork...")
+    logger.info("Creating StereoPairGraph...")
 
     # Pre-compute common observations for RMSE calculation
     common_observations = _precompute_common_observations(image_points, camera_array)
@@ -621,7 +617,7 @@ def estimate_pnp_paired_pose_network(
         )
         logger.info(f"Pair {pair}: RMSE = {rmse:.6f}")
 
-    return PairedPoseNetwork.from_raw_estimates(pairs_with_rmse)
+    return StereoPairGraph.from_raw_estimates(pairs_with_rmse)
 
 
 def _precompute_common_observations(

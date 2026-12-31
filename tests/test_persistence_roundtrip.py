@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 
 from caliscope import __root__
-from caliscope.core.bootstrap_pose.paired_pose_network import PairedPoseNetwork
-from caliscope.core.bootstrap_pose.pose_network_builder import build_pnp_camera_pose_network
+from caliscope.core.extrinsics.stereo_pair_graph import StereoPairGraph
+from caliscope.core.extrinsics.pose_network_builder import build_pnp_camera_pose_network
 from caliscope.core.charuco import Charuco
 from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.core.point_data import ImagePoints, WorldPoints
@@ -96,15 +96,15 @@ def load_fixture_data(session_name: str = "post_optimization") -> dict:
     image_points = ImagePoints.from_csv(csv_dir / "xy_CHARUCO.csv")
     world_points = WorldPoints.from_csv(csv_dir / "xyz_CHARUCO.csv")
 
-    # Build paired pose network
-    paired_pose_network = build_pnp_camera_pose_network(image_points, camera_array)
+    # Build stereo pair graph
+    stereo_pair_graph = build_pnp_camera_pose_network(image_points, camera_array)
 
     return {
         "camera_array": camera_array,
         "charuco": charuco,
         "image_points": image_points,
         "world_points": world_points,
-        "paired_pose_network": paired_pose_network,
+        "stereo_pair_graph": stereo_pair_graph,
     }
 
 
@@ -210,18 +210,18 @@ def test_world_points_roundtrip(tmp_path: Path):
     logger.info("✓ WorldPoints CSV round-trip test passed")
 
 
-def test_paired_pose_network_roundtrip(tmp_path: Path):
-    """Test PairedPoseNetwork save/load round-trip using real fixture data."""
-    logger.info("Testing PairedPoseNetwork round-trip...")
+def test_stereo_pair_graph_roundtrip(tmp_path: Path):
+    """Test StereoPairGraph save/load round-trip using real fixture data."""
+    logger.info("Testing StereoPairGraph round-trip...")
 
     # Load real fixture data
     fixtures = load_fixture_data()
-    original = fixtures["paired_pose_network"]
+    original = fixtures["stereo_pair_graph"]
     file_path = tmp_path / "stereo_pairs.toml"
 
     # Save and load
     original.to_toml(file_path)
-    loaded = PairedPoseNetwork.from_toml(file_path)
+    loaded = StereoPairGraph.from_toml(file_path)
 
     # Assert equivalence
     assert len(loaded._pairs) == len(original._pairs)
@@ -237,7 +237,7 @@ def test_paired_pose_network_roundtrip(tmp_path: Path):
         np.testing.assert_allclose(loaded_pair.rotation, original_pair.rotation, rtol=1e-10, atol=1e-10)
         np.testing.assert_allclose(loaded_pair.translation, original_pair.translation, rtol=1e-10, atol=1e-10)
 
-    logger.info("✓ PairedPoseNetwork round-trip test passed")
+    logger.info("✓ StereoPairGraph round-trip test passed")
 
 
 def test_image_points_roundtrip(tmp_path: Path):
@@ -276,7 +276,7 @@ if __name__ == "__main__":
             test_camera_array_roundtrip(tmp_path)
             test_charuco_roundtrip(tmp_path)
             test_world_points_roundtrip(tmp_path)
-            test_paired_pose_network_roundtrip(tmp_path)
+            test_stereo_pair_graph_roundtrip(tmp_path)
             test_image_points_roundtrip(tmp_path)
 
             logger.info("=" * 60)

@@ -53,7 +53,7 @@ from typing import TYPE_CHECKING, Any, Generator
 
 from caliscope.cameras.camera_array import CameraArray, CameraData
 from caliscope.core.aruco_marker import ArucoMarkerSet
-from caliscope.core.bootstrap_pose.bootstrap_extrinsics import (
+from caliscope.core.extrinsics.bootstrap_extrinsics import (
     bootstrap_extrinsics,
     bootstrap_extrinsics_from_linked_points,
     bootstrap_extrinsics_from_object_geometry,
@@ -220,16 +220,16 @@ def track_objects_and_keypoints(
 ) -> tuple[BoxTracks, ImagePoints]:
     """Detect, track, and estimate 2D keypoints in one video pass per camera.
 
-    Decoding video is the dominant cost on long recordings. Running detection,
-    tracking, and pose estimation in a single pass avoids decoding the videos
-    again for calibration, track association, and triangulation; filter and
-    relabel the returned points in memory with ``points.filter_to_boxes(subset)``.
+    Returns ``(boxes, all_points)`` for the processed frames. Select keypoints
+    for association with ``all_points.filter_to_boxes(boxes.sample_for_association())``.
+    After linking tracks, call ``all_points.filter_to_boxes(linked_boxes)`` to
+    retain keypoints outside the sample without running inference again.
 
     ``timestamps`` provides per-camera capture timing as a ``FrameTimestamps``
     instance, a path to a timestamps CSV file, or ``None`` (which infers
     frame-0 constant-interval timestamps from video metadata).
 
-    Both ``boxes`` and ``points`` carry matching unlinked negative
+    Both ``boxes`` and ``all_points`` carry matching unlinked negative
     ``object_id``s per ``(cam_id, track_id)``.
     """
     from caliscope.core.object_tracking import track_objects_and_keypoints as _track_both
@@ -405,7 +405,7 @@ def extract_image_points(
     """Extract 2D landmark observations from a single camera video.
 
     Opens the video with PyAV, runs the tracker frame-by-frame, and assembles
-    results into a validated ImagePoints DataFrame. The ``frame_time`` column
+    results into an ImagePoints instance. Its ``frame_time`` column
     holds PyAV container presentation timestamps (PTS) for the single file,
     whereas multi-camera functions stamp ``frame_time`` from ``FrameTimestamps``.
 

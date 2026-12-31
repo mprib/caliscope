@@ -49,15 +49,15 @@ class WorkflowStatus:
 
     # Step 2: Intrinsic Calibration
     intrinsic_videos_available: bool
-    intrinsic_videos_missing: list[int]  # Ports with missing videos
+    intrinsic_videos_missing: list[int]  # Camera IDs with missing videos
     intrinsic_video_issues: tuple[WorkspaceIssue, ...]
     intrinsic_calibration_complete: bool
-    cameras_needing_calibration: list[int]  # Ports without intrinsics
+    cameras_needing_calibration: list[int]  # Camera IDs without intrinsics
     cameras_have_resolution: bool
 
     # Step 3: Extrinsic 2D Extraction
     extrinsic_videos_available: bool
-    extrinsic_videos_missing: list[int]  # Ports with missing videos
+    extrinsic_videos_missing: list[int]  # Camera IDs with missing videos
     extrinsic_video_issues: tuple[WorkspaceIssue, ...]
     extrinsic_2d_extraction_complete: bool
 

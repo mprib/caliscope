@@ -52,7 +52,8 @@ The example detects people, links their boxes into camera-local tracks, and esti
 It then drops boxes near the image edge, keeps the track whose boxes cover the most image area in each camera, and selects that person's existing keypoints in memory with `filter_to_boxes()`.
 Track IDs are local to each camera.
 Calibration relies on the recording protocol to select the same person across views, because matching people across cameras needs the camera poses this workflow produces.
-Once the cameras are calibrated, [cross-camera track association](track_association.md) links every person's tracks across the rig.
+After calibration, use [cross-camera track association](track_association.md) to match people across views.
+Check `associations.unresolved` for tracks that did not match and the reason for each.
 
 `exclude_edge_boxes(margin_px=24)` drops any detection whose bounding box comes within `margin_px` original image pixels of any frame border.
 When a person walks into or out of view and gets clipped by the image edge, pose estimators can place off-frame joints along the border, where lens distortion is also largest.

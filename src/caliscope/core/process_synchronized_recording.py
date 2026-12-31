@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Queue
-from threading import Thread
+from threading import Event, Thread
 from typing import Callable
 
 import numpy as np
@@ -55,6 +55,8 @@ def process_synchronized_recording(
     aligned by SynchronizedTimestamps. A single consumer thread walks sync
     indices in order and assembles cross-camera packets for the live display
     callback. Bounded queues provide backpressure so memory stays flat.
+    If a worker fails, stop all cameras and raise RuntimeError with the camera ID
+    and the original exception as its cause.
     """
     all_sync_indices = synced_timestamps.sync_indices[::subsample]
     total = len(all_sync_indices)
@@ -91,39 +93,36 @@ def process_synchronized_recording(
         cam_id: Queue(maxsize=QUEUE_DEPTH) for cam_id in cam_ids
     }
 
+    stop = Event()
+    failures: Queue[tuple[int, BaseException]] = Queue()
+
     def _camera_worker(cam_id: int) -> None:
-        """Decode forward, track, push (sync_index, FrameData) into the queue."""
-        frame_to_sync = cam_work[cam_id]
-        camera = cameras[cam_id]
+        """Always signal completion, including failures opening or closing the video."""
         q = cam_queues[cam_id]
-
-        source = FrameSource.from_path(
-            video_paths[cam_id],
-            cam_id,
-            decode_threads=decode_threads,
-            wanted_indices=set(frame_to_sync),
-            pixel_format=tracker.pixel_format,
-        )
         try:
-            while True:
-                if token is not None and token.is_cancelled:
-                    break
-                raw = source.next_frame()
-                if raw is None:
-                    break
-                sync_index = frame_to_sync[raw.frame_index]
-                points = tracker.get_points(raw.frame, cam_id, camera.rotation_count)
-                q.put((sync_index, FrameData(raw.frame, points, raw.frame_index)))
+            frame_to_sync = cam_work[cam_id]
+            camera = cameras[cam_id]
+            with FrameSource.from_path(
+                video_paths[cam_id],
+                cam_id,
+                decode_threads=decode_threads,
+                wanted_indices=set(frame_to_sync),
+                pixel_format=tracker.pixel_format,
+            ) as source:
+                while not stop.is_set():
+                    if token is not None and token.is_cancelled:
+                        break
+                    raw = source.next_frame()
+                    if raw is None:
+                        break
+                    sync_index = frame_to_sync[raw.frame_index]
+                    points = tracker.get_points(raw.frame, cam_id, camera.rotation_count)
+                    q.put((sync_index, FrameData(raw.frame, points, raw.frame_index)))
+        except BaseException as exc:
+            failures.put((cam_id, exc))
+            stop.set()
         finally:
-            source.close()
-            q.put(None)  # sentinel
-
-    # Start per-camera decode threads.
-    threads: list[Thread] = []
-    for cam_id in cam_ids:
-        t = Thread(target=_camera_worker, args=(cam_id,), daemon=True)
-        t.start()
-        threads.append(t)
+            q.put(None)
 
     # Consumer: walk sync indices in order, pull each camera's matching result.
     # Each camera's queue delivers results in sync-index order (frame indices
@@ -143,7 +142,13 @@ def process_synchronized_recording(
         cam_buffers[cam_id] = item
         return item
 
+    threads: dict[int, Thread] = {}
     try:
+        for cam_id in cam_ids:
+            thread = Thread(target=_camera_worker, args=(cam_id,), daemon=True)
+            thread.start()
+            threads[cam_id] = thread
+
         for i, sync_index in enumerate(all_sync_indices):
             if token is not None and token.is_cancelled:
                 logger.info("Processing cancelled")
@@ -164,21 +169,28 @@ def process_synchronized_recording(
                     _accumulate_points(point_rows, sync_index, cam_id, fd.frame_index, frame_time, fd.points)
                     cam_buffers[cam_id] = None  # consumed
 
+            if stop.is_set():
+                break
             if on_frame_data is not None:
                 on_frame_data(sync_index, frame_data)
             if on_progress is not None:
                 on_progress(i + 1, total)
 
     finally:
+        stop.set()
         # Drain queues so producer threads aren't blocked on put().
-        for cam_id in cam_ids:
+        for cam_id in threads:
             if cam_id not in cam_done:
                 while True:
                     item = cam_queues[cam_id].get()
                     if item is None:
                         break
-        for t in threads:
-            t.join(timeout=5.0)
+        for thread in threads.values():
+            thread.join()
+
+    if not failures.empty():
+        failed_cam, error = failures.get_nowait()
+        raise RuntimeError(f"Processing failed for camera {failed_cam}: {error}") from error
 
     return _build_image_points(point_rows)
 

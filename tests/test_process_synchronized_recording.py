@@ -5,8 +5,10 @@ from synchronized multi-camera video recordings.
 """
 
 from pathlib import Path
+from threading import Thread, current_thread
 
 import pytest
+from av.error import InvalidDataError  # pyright: ignore[reportMissingModuleSource]
 
 from caliscope.cameras.camera_array import CameraArray
 from caliscope.core.charuco import Charuco
@@ -16,6 +18,7 @@ from caliscope.core.process_synchronized_recording import (
     get_initial_thumbnails,
     process_synchronized_recording,
 )
+from caliscope.recording.frame_source import FrameSource
 from caliscope.recording.synchronized_timestamps import SynchronizedTimestamps
 from caliscope.task_manager.cancellation import CancellationToken
 from caliscope.trackers.charuco_tracker import CharucoTracker
@@ -178,6 +181,73 @@ class TestProcessSynchronizedRecording:
         with pytest.raises(ValueError, match="camera 0"):
             process_synchronized_recording(incomplete, cameras, tracker, synced_timestamps, subsample=100)
 
+    @pytest.mark.parametrize("failure", ["open", "tracker"])
+    def test_worker_failure_stops_recording(
+        self, failure, tmp_path, monkeypatch, video_paths, cameras, tracker, synced_timestamps
+    ):
+        failed_cam, other_cam = sorted(cameras)[:2]
+        selected = {cam: cameras[cam] for cam in (failed_cam, other_cam)}
+        closed: dict[int, Thread] = {}
+        close = FrameSource.close
+
+        def record_close(source):
+            close(source)
+            closed[source.cam_id] = current_thread()
+
+        monkeypatch.setattr(FrameSource, "close", record_close)
+        if failure == "open":
+            invalid = tmp_path / "invalid.mp4"
+            invalid.write_bytes(b"invalid video")
+            video_paths[failed_cam] = invalid
+        else:
+            get_points = tracker.get_points
+            calls = 0
+
+            def fail_on_second_frame(frame, cam_id, rotation_count):
+                nonlocal calls
+                if cam_id == failed_cam:
+                    calls += 1
+                    if calls == 2:
+                        raise ValueError("tracker failed on frame two")
+                return get_points(frame, cam_id, rotation_count)
+
+            monkeypatch.setattr(tracker, "get_points", fail_on_second_frame)
+
+        progress: list[tuple[int, int]] = []
+        errors: list[Exception] = []
+
+        def record():
+            try:
+                process_synchronized_recording(
+                    video_paths,
+                    selected,
+                    tracker,
+                    synced_timestamps,
+                    subsample=10,
+                    on_progress=lambda current, total: progress.append((current, total)),
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        # A missing end-of-stream signal must fail this test without hanging pytest.
+        caller = Thread(target=record, daemon=True)
+        caller.start()
+        caller.join(timeout=10)
+        assert not caller.is_alive()
+        assert len(errors) == 1
+        error = errors[0]
+        assert isinstance(error, RuntimeError)
+        assert f"camera {failed_cam}" in str(error)
+        if failure == "open":
+            assert isinstance(error.__cause__, InvalidDataError)
+        else:
+            assert isinstance(error.__cause__, ValueError)
+            assert str(error.__cause__) == "tracker failed on frame two"
+            assert failed_cam in closed
+        assert other_cam in closed
+        assert all(not worker.is_alive() for worker in closed.values())
+        assert all(current < total for current, total in progress)
+
 
 class TestCancellation:
     """Tests for cancellation support."""
@@ -238,9 +308,9 @@ if __name__ == "__main__":
 
     # Run a basic test
     print("Testing process_synchronized_recording...")
-    video_paths = {cam_id: RECORDING_DIR / f"cam_{cam_id}.mp4" for cam_id in cams}
+    debug_video_paths = {cam_id: RECORDING_DIR / f"cam_{cam_id}.mp4" for cam_id in cams}
     image_points = process_synchronized_recording(
-        video_paths,
+        debug_video_paths,
         cams,
         trk,
         synced,
